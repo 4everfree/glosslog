@@ -1,0 +1,558 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Vladislav Korobeinikov
+//! The window: header bar buttons, settings panel, journal, window tiling.
+
+use crate::*;
+
+/// Tile windows via KWin: the last active window (the document) on the left,
+/// the translator on the right.
+pub(crate) fn tile_windows() {
+    const SCRIPT: &str = r#"
+const me = "local.selection.translator";
+let doc = null, tr = null;
+const order = workspace.stackingOrder;
+for (let i = order.length - 1; i >= 0; i--) {
+    const w = order[i];
+    if (!w.normalWindow || w.minimized) continue;
+    if (w.resourceClass == me || w.desktopFileName == me) { if (!tr) tr = w; }
+    else if (!doc) doc = w;
+}
+if (tr) {
+    const a = workspace.clientArea(KWin.MaximizeArea, tr.output, workspace.currentDesktop);
+    const lw = Math.round(a.width / 2);
+    if (doc) {
+        doc.setMaximize(false, false);
+        doc.frameGeometry = { x: a.x, y: a.y, width: lw, height: a.height };
+    }
+    tr.setMaximize(false, false);
+    tr.frameGeometry = { x: a.x + lw, y: a.y, width: a.width - lw, height: a.height };
+}
+"#;
+    thread::spawn(|| {
+        let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let path = dir.join("tr-sel-tile.js");
+        if std::fs::write(&path, SCRIPT).is_err() {
+            return;
+        }
+        let path = path.to_string_lossy().to_string();
+        let name = "tr-sel-tile";
+        sh("qdbus6", &["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", name]);
+        if let Some(id) = sh("qdbus6", &["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", &path, name]) {
+            let obj = format!("/Scripting/Script{}", id.trim());
+            sh("qdbus6", &["org.kde.KWin", &obj, "org.kde.kwin.Script.run"]);
+        }
+        sh("qdbus6", &["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", name]);
+    });
+}
+
+pub(crate) fn css_text(font: u32) -> String {
+    format!(".tr {{ font-size: {font}pt; }}
+.jcard {{ border-radius: 8px; padding: 4px 6px; background-color: alpha(currentColor, 0.05); }}
+.jcard.flash {{ background-color: alpha(@theme_selected_bg_color, 0.35); }}
+.jhead {{ font-size: 0.85em; }}")
+}
+
+/// Settings panel widgets.
+#[derive(Clone)]
+pub(crate) struct SettingsWidgets {
+    pub(crate) lang: gtk::DropDown,
+    pub(crate) langs: Vec<String>,
+    /// model: a list of installed models for ollama, a text entry for the rest
+    pub(crate) model: gtk::Entry,
+    pub(crate) model_list: gtk::DropDown,
+    pub(crate) model_names: Rc<RefCell<Vec<String>>>,
+    /// the list is rebuilt programmatically; do not mistake that for a user choice
+    pub(crate) updating: Rc<std::cell::Cell<bool>>,
+    pub(crate) fallback: gtk::DropDown,
+    pub(crate) fallbacks: Vec<String>,
+    pub(crate) idle: gtk::SpinButton,
+    pub(crate) delay: gtk::SpinButton,
+    pub(crate) font: gtk::SpinButton,
+}
+
+pub(crate) fn model_hint(engine: &str) -> &'static str {
+    match default_model(engine) {
+        "" => "default",
+        m => m,
+    }
+}
+
+pub(crate) fn settings_panel(cfg: &Config, engines: &[&str]) -> (gtk::Grid, SettingsWidgets) {
+    let grid = gtk::Grid::builder().row_spacing(8).column_spacing(12)
+        .margin_top(10).margin_bottom(10).margin_start(10).margin_end(10).build();
+    let mut row = 0;
+    let mut add = |label: &str, tip: &str, w: &gtk::Widget| {
+        let l = gtk::Label::builder().label(label).xalign(0.0).tooltip_text(tip).build();
+        w.set_tooltip_text(Some(tip));
+        grid.attach(&l, 0, row, 1, 1);
+        grid.attach(w, 1, row, 1, 1);
+        row += 1;
+    };
+
+    let mut langs: Vec<String> = LANGS.iter().map(|l| l.to_string()).collect();
+    if !langs.contains(&cfg.lang) {
+        langs.push(cfg.lang.clone());
+    }
+    let lang = gtk::DropDown::from_strings(&langs.iter().map(String::as_str).collect::<Vec<_>>());
+    lang.set_selected(langs.iter().position(|l| *l == cfg.lang).unwrap_or(0) as u32);
+    add("Translate to", "Target language; the source language is detected automatically", lang.upcast_ref());
+
+    let model = gtk::Entry::builder().width_chars(18).build();
+    let model_list = gtk::DropDown::from_strings(&[]);
+    let model_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    model_box.append(&model);
+    model_box.append(&model_list);
+    add("Model", "Model of the current engine (each engine has its own). For ollama, pick one of the \
+        installed models; for the rest, type a name, empty means default (applied on Enter or \
+        when the settings close)", model_box.upcast_ref());
+
+    let mut fallbacks: Vec<String> = vec!["auto".into(), "none".into()];
+    fallbacks.extend(engines.iter().map(|e| e.to_string()));
+    let names: Vec<&str> = fallbacks.iter().map(|f| match f.as_str() {
+        "auto" => "auto",
+        "none" => "none",
+        e => e,
+    }).collect();
+    let fallback = gtk::DropDown::from_strings(&names);
+    fallback.set_selected(fallbacks.iter().position(|f| *f == cfg.fallback_pref).unwrap_or(0) as u32);
+    add("Fallback engine", "Where to send the translation if the main engine did not answer (rate limit, etc.). \
+        Auto: claude <-> agy, claude backs up the rest", fallback.upcast_ref());
+
+    let idle = gtk::SpinButton::with_range(0.0, 240.0, 1.0);
+    idle.set_value(cfg.idle_min as f64);
+    add("Unload model after, min", "Minutes without translations before the local model \
+        (ollama, basalt) is unloaded from memory. 0 means never", idle.upcast_ref());
+
+    let delay = gtk::SpinButton::with_range(0.1, 5.0, 0.1);
+    delay.set_digits(1);
+    delay.set_value(cfg.delay_ms as f64 / 1000.0);
+    add("Delay before translating, s", "How long to wait for the selection to settle", delay.upcast_ref());
+
+    let font = gtk::SpinButton::with_range(8.0, 48.0, 1.0);
+    font.set_value(cfg.font as f64);
+    add("Font size", "Translation font size, pt", font.upcast_ref());
+
+    let w = SettingsWidgets { lang, langs, model, model_list, model_names: Rc::default(),
+                              updating: Rc::default(), fallback, fallbacks, idle, delay, font };
+    w.refresh_model(cfg);
+    (grid, w)
+}
+
+impl SettingsWidgets {
+    /// Show the model choice for the current engine: for ollama, the list of installed
+    /// models with sizes (re-read every time the settings open).
+    pub(crate) fn refresh_model(&self, cfg: &Config) {
+        let ollama = cfg.engine == "ollama";
+        self.model.set_visible(!ollama);
+        self.model_list.set_visible(ollama);
+        if !ollama {
+            self.model.set_text(cfg.model.as_deref().unwrap_or(""));
+            self.model.set_placeholder_text(Some(model_hint(&cfg.engine)));
+            return;
+        }
+        let mut names = vec![String::new()];
+        let mut items = vec![format!("default ({})", default_model("ollama"))];
+        for (name, gib) in ollama_models() {
+            items.push(format!("{name} — {gib:.1} GB"));
+            names.push(name);
+        }
+        if let Some(m) = cfg.model.as_ref().filter(|m| !names.contains(m)) {
+            items.push(format!("{m} (not installed)"));
+            names.push(m.clone());
+        }
+        let current = cfg.model.as_deref().unwrap_or("");
+        let pos = names.iter().position(|n| n == current).unwrap_or(0);
+        self.updating.set(true);
+        let list: Vec<&str> = items.iter().map(String::as_str).collect();
+        self.model_list.set_model(Some(&gtk::StringList::new(&list)));
+        self.model_list.set_selected(pos as u32);
+        self.updating.set(false);
+        *self.model_names.borrow_mut() = names;
+    }
+}
+
+/// Change the model of the current engine: save, load (local engines), translate again.
+pub(crate) fn apply_model(st: &Rc<RefCell<State>>, text: &str) {
+    let mut s = st.borrow_mut();
+    if s.cfg.model.as_deref().unwrap_or("") == text {
+        return;
+    }
+    let engine = s.cfg.engine.clone();
+    if text.is_empty() {
+        s.cfg.models.remove(&engine);
+    } else {
+        s.cfg.models.insert(engine.clone(), text.to_string());
+    }
+    s.cfg.set_engine(&engine);
+    s.cfg.save();
+    *s.down.lock().unwrap() = None;
+    s.via = None;
+    s.prepare_engine(); // local model: load the new one
+    s.retranslate();
+}
+
+/// Settings panel changes → window state + settings.json.
+pub(crate) fn connect_settings(st: &Rc<RefCell<State>>, w: &SettingsWidgets, _engines: &[&str]) {
+    let (s2, langs) = (st.clone(), w.langs.clone());
+    w.lang.connect_selected_notify(move |dd| {
+        let Some(lang) = langs.get(dd.selected() as usize) else { return };
+        let mut s = s2.borrow_mut();
+        s.cfg.lang = lang.clone();
+        s.cfg.save();
+        s.retranslate(); // translations into the previous language are no longer valid
+    });
+
+    // model entry: on Enter and when the panel closes (do not poke the engine on every keystroke)
+    let s2 = st.clone();
+    w.model.connect_activate(move |e| apply_model(&s2, e.text().trim()));
+    // ollama model list: applied right on selection
+    let (s2, names, updating) = (st.clone(), w.model_names.clone(), w.updating.clone());
+    w.model_list.connect_selected_notify(move |dd| {
+        if updating.get() {
+            return;
+        }
+        let name = names.borrow().get(dd.selected() as usize).cloned();
+        if let Some(name) = name {
+            apply_model(&s2, &name);
+        }
+    });
+    if let Some(pop) = w.model.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
+        let (s2, entry) = (st.clone(), w.model.clone());
+        pop.connect_closed(move |_| if WidgetExt::is_visible(&entry) { apply_model(&s2, entry.text().trim()) });
+        // on open: a fresh model list (a new one may have been downloaded)
+        let (s2, w2) = (st.clone(), w.clone());
+        pop.connect_show(move |_| w2.refresh_model(&s2.borrow().cfg));
+    }
+
+    let (s2, fallbacks) = (st.clone(), w.fallbacks.clone());
+    w.fallback.connect_selected_notify(move |dd| {
+        let Some(f) = fallbacks.get(dd.selected() as usize) else { return };
+        let mut s = s2.borrow_mut();
+        s.cfg.fallback_pref = f.clone();
+        let engine = s.cfg.engine.clone();
+        s.cfg.set_engine(&engine);
+        s.cfg.save();
+        s.set_status(None);
+    });
+
+    let s2 = st.clone();
+    w.idle.connect_value_changed(move |b| {
+        let mut s = s2.borrow_mut();
+        s.cfg.idle_min = b.value() as u64;
+        s.cfg.save();
+        arm_idle(&mut s, &s2); // ollama gets the new keep_alive with the next request
+    });
+
+    let s2 = st.clone();
+    w.delay.connect_value_changed(move |b| {
+        let mut s = s2.borrow_mut();
+        s.cfg.delay_ms = (b.value() * 1000.0).round() as u64;
+        s.cfg.save();
+    });
+
+    let s2 = st.clone();
+    w.font.connect_value_changed(move |b| {
+        let mut s = s2.borrow_mut();
+        s.cfg.font = b.value() as u32;
+        s.cfg.save();
+        s.css.load_from_string(&css_text(s.cfg.font));
+    });
+}
+
+pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: Slot, basalt_ours: Arc<AtomicBool>) {
+    let win = gtk::ApplicationWindow::builder()
+        .application(app).title("Translation").default_width(560).default_height(760).build();
+
+    // shared tag table: "en" (original in grey italic) is needed by the window and the cards
+    let tags = gtk::TextTagTable::new();
+    tags.add(&gtk::TextTag::builder().name("en").foreground("#8c8c8c")
+        .style(gtk::pango::Style::Italic).build());
+    let buf = gtk::TextBuffer::new(Some(&tags));
+    let view = gtk::TextView::builder()
+        .buffer(&buf).editable(false).cursor_visible(false).wrap_mode(gtk::WrapMode::WordChar)
+        .left_margin(16).right_margin(16).top_margin(14).bottom_margin(14).build();
+    view.add_css_class("tr");
+    let css = gtk::CssProvider::new();
+    css.load_from_string(&css_text(cfg.font));
+    gtk::style_context_add_provider_for_display(
+        &WidgetExt::display(&win), &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+
+    let hb = gtk::HeaderBar::new();
+    let engines: Vec<&str> = ENGINES.iter().copied()
+        .filter(|e| *e == cfg.engine || available(e)).collect();
+    let picker = gtk::DropDown::from_strings(&engines);
+    picker.set_tooltip_text(Some("Translation engine"));
+    picker.set_selected(engines.iter().position(|e| *e == cfg.engine).unwrap_or(0) as u32);
+    hb.pack_start(&picker);
+    let status = gtk::Label::new(None);
+    status.add_css_class("dim-label");
+    hb.pack_start(&status);
+    let pause = gtk::ToggleButton::builder()
+        .icon_name("media-playback-pause-symbolic")
+        .tooltip_text("Pause: ignore selections").build();
+    let retry = gtk::Button::builder()
+        .icon_name("view-refresh-symbolic").tooltip_text("Translate again (bypass the cache)").build();
+    let (settings, w) = settings_panel(&cfg, &engines);
+    let menu = gtk::MenuButton::builder()
+        .icon_name("emblem-system-symbolic").tooltip_text("Settings")
+        .popover(&gtk::Popover::builder().child(&settings).build()).build();
+    hb.pack_end(&menu);
+    hb.pack_end(&pause);
+    hb.pack_end(&retry);
+    let bilingual = gtk::ToggleButton::builder()
+        .label("RU/EN").active(cfg.bilingual)
+        .tooltip_text("Bilingual mode: sentence by sentence, the translation with the original under it").build();
+    let en_first = gtk::ToggleButton::builder()
+        .label("EN↑").active(cfg.en_first).sensitive(cfg.bilingual)
+        .tooltip_text("Focus on the original: it goes first and bright, the translation under it dimmed").build();
+    hb.pack_end(&en_first);
+    hb.pack_end(&bilingual);
+    let journal = gtk::ToggleButton::builder()
+        .icon_name("view-list-symbolic").active(cfg.journal)
+        .tooltip_text("Journal: every translated block stays in the window as an interlinear card").build();
+    hb.pack_end(&journal);
+    let tile = gtk::Button::builder().icon_name("view-dual-symbolic")
+        .tooltip_text("Tile windows: the document (last active window) on the left, the translator on the right").build();
+    hb.pack_end(&tile);
+    win.set_titlebar(Some(&hb));
+
+    // journal page: card list + action bar
+    let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8)
+        .margin_top(8).margin_bottom(8).margin_start(8).margin_end(8).build();
+    let jscroll = gtk::ScrolledWindow::builder().child(&list).vexpand(true).build();
+    let jcount = gtk::Label::new(None);
+    jcount.add_css_class("dim-label");
+    let export = gtk::Button::builder().icon_name("document-save-symbolic")
+        .tooltip_text("Export the journal to Markdown").build();
+    let clear = gtk::Button::builder().icon_name("edit-clear-all-symbolic")
+        .tooltip_text("Clear the journal").build();
+    let bar = gtk::ActionBar::new();
+    bar.pack_start(&jcount);
+    bar.pack_end(&clear);
+    bar.pack_end(&export);
+    let jpage = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    jpage.append(&jscroll);
+    jpage.append(&bar);
+
+    let stack = gtk::Stack::new();
+    stack.add_named(&gtk::ScrolledWindow::builder().child(&view).build(), Some("single"));
+    stack.add_named(&jpage, Some("journal"));
+    stack.set_visible_child_name(if cfg.journal { "journal" } else { "single" });
+    win.set_child(Some(&stack));
+
+    let (tx, rx) = async_channel::unbounded::<Msg>();
+    let st = Rc::new(RefCell::new(State {
+        cfg, cache: HashMap::new(), order: VecDeque::new(), timer: None, last: String::new(),
+        paused: false, seq: Arc::new(AtomicU64::new(0)), child, down: Cooldown::default(), via: None,
+        preparing: 0, prep_seq: 0, prep_lock: Arc::default(), basalt_ours, note: None,
+        idle_timer: None, unloaded: false, raw: String::new(), complete: false, paras: Vec::new(), tx: tx.clone(),
+        win: win.clone(), css: css.clone(), buf: buf.clone(), main_buf: buf.clone(), status,
+        stack: stack.clone(), tags, entries: Vec::new(), cur: None, list, jscroll, jcount,
+        me: std::rc::Weak::new(), mem: HashMap::new(), plan: None, ready_force: false, sub_raw: String::new(),
+    }));
+    st.borrow_mut().me = Rc::downgrade(&st);
+    st.borrow_mut().load_journal();
+    st.borrow().scroll_to_end();
+
+    let s2 = st.clone();
+    pause.connect_toggled(move |b| {
+        let mut s = s2.borrow_mut();
+        s.paused = b.is_active();
+        s.set_status(None);
+    });
+    let s2 = st.clone();
+    let w2 = w.clone();
+    let picker_engines = engines.clone();
+    picker.connect_selected_notify(move |dd| {
+        let Some(engine) = picker_engines.get(dd.selected() as usize) else { return };
+        let mut s = s2.borrow_mut();
+        if s.cfg.engine == *engine {
+            return;
+        }
+        s.cfg.set_engine(engine);
+        s.cfg.save();
+        w2.refresh_model(&s.cfg);
+        // the cache and "main engine unavailable" belonged to the previous engine
+        s.cache.clear();
+        s.order.clear();
+        *s.down.lock().unwrap() = None;
+        s.via = None;
+        s.note = None;
+        s.preparing = 0;
+        s.unloaded = false;
+        if let Some(t) = s.idle_timer.take() {
+            t.remove();
+        }
+        s.prepare_engine(); // local engines: free VRAM, start, load
+        if s.preparing != 0 {
+            // translate the current selection with the new engine after Msg::Ready
+            s.ready_force = true;
+        } else if s.last.is_empty() {
+            s.set_status(None);
+        } else {
+            let t = s.last.clone();
+            s.start(t, true); // translate the current selection with the new engine right away
+        }
+    });
+    let s2 = st.clone();
+    bilingual.connect_toggled(move |b| {
+        // one answer serves both modes: only redraw, no new request
+        let mut s = s2.borrow_mut();
+        s.cfg.bilingual = b.is_active();
+        s.cfg.save();
+        s.redraw_all();
+    });
+    bilingual.bind_property("active", &en_first, "sensitive").build();
+    let s2 = st.clone();
+    en_first.connect_toggled(move |b| {
+        // the same cached answer: only the order of lines changes
+        let mut s = s2.borrow_mut();
+        s.cfg.en_first = b.is_active();
+        s.cfg.save();
+        s.redraw_all();
+    });
+    let s2 = st.clone();
+    journal.connect_toggled(move |b| {
+        let mut s = s2.borrow_mut();
+        s.cfg.journal = b.is_active();
+        s.cfg.save();
+        s.stack.set_visible_child_name(if s.cfg.journal { "journal" } else { "single" });
+        if !s.cfg.journal {
+            s.drop_unsaved();
+            s.buf = s.main_buf.clone();
+        } else {
+            s.scroll_to_end();
+        }
+        s.last.clear(); // the current selection can be translated again in the new mode
+    });
+    tile.connect_clicked(|_| tile_windows());
+    let s2 = st.clone();
+    export.connect_clicked(move |_| {
+        let (md, win) = { let s = s2.borrow(); (s.markdown(), s.win.clone()) };
+        let dialog = gtk::FileDialog::builder().title("Export interlinear translation")
+            .initial_name("interlinear.md").build();
+        dialog.save(Some(&win), gtk::gio::Cancellable::NONE, move |res| {
+            if let Some(path) = res.ok().and_then(|f| f.path()) {
+                if let Err(e) = std::fs::write(&path, md) {
+                    eprintln!("tr-sel: export to {}: {e}", path.display());
+                }
+            }
+        });
+    });
+    let s2 = st.clone();
+    clear.connect_clicked(move |_| {
+        let win = s2.borrow().win.clone();
+        let dialog = gtk::AlertDialog::builder().message("Clear the journal?")
+            .detail("All translated blocks will be deleted. You can save them with the export button first.")
+            .buttons(["Cancel", "Clear"]).cancel_button(0).default_button(0).build();
+        let s3 = s2.clone();
+        dialog.choose(Some(&win), gtk::gio::Cancellable::NONE, move |r| {
+            if r == Ok(1) {
+                s3.borrow_mut().clear_journal();
+            }
+        });
+    });
+    connect_settings(&st, &w, &engines);
+    let s2 = st.clone();
+    retry.connect_clicked(move |_| {
+        let mut s = s2.borrow_mut();
+        if !s.last.is_empty() {
+            let t = s.last.clone();
+            s.start(t, true);
+        }
+    });
+
+    let s2 = st.clone();
+    glib::spawn_future_local(async move {
+        while let Ok(msg) = rx.recv().await {
+            match msg {
+                Msg::Selection(raw) => on_selection(&s2, raw),
+                Msg::Delta(seq, piece) => {
+                    let mut s = s2.borrow_mut();
+                    if seq == s.seq.load(Ordering::SeqCst) {
+                        let follow = s.cfg.journal && s.at_bottom();
+                        let raw = match &s.plan {
+                            // finished memory lines + model lines received so far;
+                            // trailing \n so the last finished line is not treated as unfinished
+                            Some(p) => {
+                                let sub = format!("{}{piece}", s.sub_raw);
+                                let merged = merge(&p.known, &sub, false);
+                                s.sub_raw = sub;
+                                merged + "\n"
+                            }
+                            None => format!("{}{piece}", s.raw),
+                        };
+                        s.show(&raw, false);
+                        if follow {
+                            s.scroll_to_end(); // keep the growing card in view
+                        }
+                    }
+                }
+                Msg::Retry(seq, note) => {
+                    let mut s = s2.borrow_mut();
+                    if seq == s.seq.load(Ordering::SeqCst) {
+                        s.raw.clear();
+                        s.sub_raw.clear();
+                        s.buf.set_text(""); // remove partial output of the failed engine
+                        s.set_status(Some(&note));
+                    }
+                }
+                Msg::Done { seq, text, res, ok, via } => {
+                    let mut s = s2.borrow_mut();
+                    // a stale answer (new selection or engine switch) is neither shown
+                    // nor cached: it may have come from the previous engine
+                    if seq == s.seq.load(Ordering::SeqCst) {
+                        // translation of the missing sentences + memory = translation of the whole block
+                        let (text, res) = match (ok, s.plan.take()) {
+                            (true, Some(p)) => (p.full_text, merge(&p.known, &res, true)),
+                            _ => (text, res),
+                        };
+                        if ok {
+                            s.show(&res, true);
+                        } else {
+                            s.fail(&res);
+                        }
+                        if ok {
+                            let engine = via.clone().unwrap_or_else(|| s.cfg.engine.clone());
+                            s.finish_entry(&res, engine);
+                            s.via = via;
+                            s.remember(text, res);
+                        }
+                        s.set_status(None);
+                        arm_idle(&mut s, &s2); // idle time counts from the last translation
+                    }
+                }
+                Msg::Ready { prep, result } => {
+                    let mut s = s2.borrow_mut();
+                    if prep != s.preparing {
+                        continue; // the engine was switched again meanwhile
+                    }
+                    s.preparing = 0;
+                    match result {
+                        Ok(note) => s.note = note,
+                        // translation still goes ahead: on error the fallback engine kicks in
+                        Err(e) => s.note = Some(format!("{}: {e}", s.cfg.engine)),
+                    }
+                    s.set_status(None);
+                    arm_idle(&mut s, &s2);
+                    // a selection that arrived during loading goes through the usual
+                    // journal checks; forced retranslation only after an engine switch
+                    let force = std::mem::take(&mut s.ready_force);
+                    if !s.last.is_empty() {
+                        let t = s.last.clone();
+                        s.start(t, force);
+                    }
+                }
+                Msg::WatcherDied => s2.borrow().set_status(
+                    Some("wl-paste is not working: selections are not tracked")),
+            }
+        }
+    });
+
+    st.borrow().set_status(None);
+    st.borrow_mut().prepare_engine(); // in case the saved engine is basalt/ollama
+    buf.set_text("Select text in any window…");
+    thread::spawn(move || watch(tx, watcher));
+    win.present();
+}

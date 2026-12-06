@@ -1,0 +1,101 @@
+# tr-sel: translator for selected text
+
+A small GTK4 window for Wayland. Select text in any window (a book as a PDF in
+a browser or Okular, a web page) and its translation appears in the tr-sel
+window. Uses about 40 MB of memory.
+
+- **Engines:** cloud ones via their CLIs (`claude`, `agy`, `gemini`) and local
+  ones (Ollama, basalt). Switched in the window; if the main engine hits a rate
+  limit, the translation automatically goes through the fallback engine.
+- **Display modes:** translation only, or interlinear (translation and original
+  sentence by sentence; the EN↑ button puts the original first and highlights
+  it). Modes switch without translating again.
+- **Journal:** every translated block stays as a card; the journal persists
+  across restarts and exports to Markdown. Sentences translated before are
+  taken from memory, repeated selections are not translated again.
+- **Window tiling** (KDE Plasma): document on the left, translator on the right.
+
+## Build requirements
+
+| what | why | Arch / CachyOS | Debian / Ubuntu | Fedora |
+|---|---|---|---|---|
+| Rust 1.92+ and Cargo | compiler | `rustup` or `rust` | `rustup` (distro packages are usually older) | `rustup` |
+| GTK 4.12+ (headers) | the window | `gtk4` | `libgtk-4-dev` | `gtk4-devel` |
+| pkg-config, a C compiler | building the GTK bindings | `base-devel` | `build-essential pkg-config` | `gcc pkgconf-pkg-config` |
+
+The easiest way to install Rust is [rustup](https://rustup.rs):
+`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
+
+## Build and install
+
+```sh
+cargo build --release
+install -Dm755 target/release/tr-sel ~/.local/bin/tr-sel
+```
+
+The first build downloads and compiles the dependencies, which takes a few
+minutes. Dependency versions are pinned in `Cargo.lock`, so everyone gets the
+same build.
+
+Tests: `cargo test`.
+
+## Runtime requirements
+
+Required:
+
+- a **Wayland** session and `wl-clipboard` (`wl-paste` watches the selection);
+- `curl`, for the local engines.
+
+At least one translation engine:
+
+| engine | what to install |
+|---|---|
+| `claude` | the [Claude Code](https://claude.com/claude-code) CLI, logged in |
+| `agy`, `gemini` | the corresponding CLI, logged in |
+| `ollama` | [Ollama](https://ollama.com) on `127.0.0.1:11434` and any model (`ollama pull …`); the model is picked in the window settings |
+| `basalt` | a server on `127.0.0.1:33300` (OpenAI-compatible API) and a user systemd unit `basalt-inference.service` |
+
+Optional:
+
+- KDE Plasma 6 with `qdbus6`, for the "tile windows" button; in other desktops
+  the button does nothing.
+
+## Usage
+
+```sh
+tr-sel                  # the window; all settings via the ⚙ button
+tr-sel --once "Text"    # translate to the terminal (or: echo Text | tr-sel --once -)
+```
+
+Quit with Ctrl+Q. Selections inside the translator window itself are ignored
+(the translation can be copied).
+
+Files:
+
+- `~/.config/tr-sel/settings.json`: settings;
+- `~/.local/share/tr-sel/journal.json`: the journal.
+
+Environment variables: `TR_SEL_DEBUG=1` prints selection events to the
+terminal; `GSK_RENDERER` defaults to `cairo` (less memory than GL).
+
+## Code layout
+
+| file | contents |
+|---|---|
+| `src/main.rs` | startup, `--once`, quitting, tests |
+| `src/config.rs` | settings, engine list, prompt, engine commands |
+| `src/text.rs` | cleaning the selection, splitting into sentences, the interlinear view |
+| `src/engines.rs` | running translations, streamed answers, fallback engine, selection watching |
+| `src/local.rs` | Ollama and basalt: starting, loading, unloading |
+| `src/state.rs` | window state, cache, idle timer |
+| `src/journal.rs` | the journal, sentence memory, Markdown export |
+| `src/ui.rs` | the window, buttons, settings panel, window tiling |
+
+## License
+
+Copyright (C) 2026 Vladislav Korobeinikov
+
+GPL-3.0-or-later: you may use, modify and distribute this program, including
+commercially, under the terms of the GNU General Public License version 3 or
+any later version. Distributed modified versions must also be released under
+the GPL with their source code. See [LICENSE](LICENSE).
