@@ -112,8 +112,12 @@ impl State {
         let cmp = gtk::Button::builder().child(&gtk::Image::from_gicon(&icon)).focusable(false)
             .tooltip_text("Compare: translate this block with other engines and models").build();
         cmp.add_css_class("flat");
+        let again = gtk::Button::builder().icon_name("view-refresh-symbolic").focusable(false)
+            .tooltip_text("Translate this block again with the current engine").build();
+        again.add_css_class("flat");
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         top.append(&head);
+        top.append(&again);
         top.append(&cmp);
         top.append(&del);
         let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -129,6 +133,12 @@ impl State {
         del.connect_clicked(move |_| {
             if let Some(st) = me.upgrade() {
                 st.borrow_mut().remove_entry(&c2);
+            }
+        });
+        let (me, c2) = (self.me.clone(), card.clone());
+        again.connect_clicked(move |_| {
+            if let Some(st) = me.upgrade() {
+                st.borrow_mut().retranslate_entry(&c2);
             }
         });
         let (me, c2) = (self.me.clone(), card.clone());
@@ -163,6 +173,16 @@ impl State {
         }
         self.save_journal();
         self.update_count();
+    }
+
+    /// The ⟳ button of a card: translate that block again (it also becomes the last
+    /// selection, so the header ⟳ repeats it).
+    pub(crate) fn retranslate_entry(&mut self, card: &gtk::Box) {
+        let Some(text) = self.entries.iter().find(|e| e.card == *card).map(|e| e.text.clone()) else { return };
+        if self.preparing != 0 {
+            return self.set_status(Some("the engine is still loading, try again in a moment"));
+        }
+        self.start(text, true);
     }
 
     pub(crate) fn remove_entry(&mut self, card: &gtk::Box) {

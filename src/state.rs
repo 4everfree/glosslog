@@ -19,6 +19,8 @@ pub(crate) struct State {
     pub(crate) down: Cooldown,
     /// the last translation was made by the fallback engine
     pub(crate) via: Option<String>,
+    /// ⟳ / engine switch: the previous answer, to tell the user if the new one is the same
+    pub(crate) retry_prev: Option<String>,
     /// a comparison of engines is running (one at a time)
     pub(crate) comparing: bool,
     /// number of the current engine preparation; 0 means the engine is ready
@@ -117,6 +119,10 @@ impl State {
         }
         let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
         reap(&self.child);
+        self.retry_prev = None;
+        if force && !self.cfg.journal && !self.raw.is_empty() {
+            self.retry_prev = Some(self.raw.clone());
+        }
         self.raw.clear();
         self.complete = false;
         self.plan = None;
@@ -142,7 +148,11 @@ impl State {
                     return;
                 }
                 Some(i) => {
-                    // ⟳ or an engine switch: translate the same block again
+                    // ⟳ or an engine switch: translate the same block again, showing which one
+                    if self.entries[i].saved {
+                        self.retry_prev = Some(self.entries[i].raw.clone());
+                    }
+                    self.flash(i);
                     self.entries[i].saved = false;
                     self.cur = Some(self.entries[i].card.clone());
                     self.pane = self.entries[i].pane.clone();

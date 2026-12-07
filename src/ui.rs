@@ -289,7 +289,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
         .icon_name("media-playback-pause-symbolic")
         .tooltip_text("Pause: ignore selections").build();
     let retry = gtk::Button::builder()
-        .icon_name("view-refresh-symbolic").tooltip_text("Translate again (bypass the cache)").build();
+        .icon_name("view-refresh-symbolic").tooltip_text("Translate the last selection again (bypassing the cache and the sentence memory)").build();
     let (settings, w) = settings_panel(&cfg, &engines);
     let menu = gtk::MenuButton::builder()
         .icon_name("emblem-system-symbolic").tooltip_text("Settings")
@@ -351,7 +351,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
     let (tx, rx) = async_channel::unbounded::<Msg>();
     let st = Rc::new(RefCell::new(State {
         cfg, cache: HashMap::new(), order: VecDeque::new(), timer: None, last: String::new(),
-        paused: false, seq: Arc::new(AtomicU64::new(0)), child, down: Cooldown::default(), via: None, comparing: false,
+        paused: false, seq: Arc::new(AtomicU64::new(0)), child, down: Cooldown::default(), via: None, comparing: false, retry_prev: None,
         preparing: 0, prep_seq: 0, prep_lock: Arc::default(), basalt_ours, note: None,
         idle_timer: None, unloaded: false, raw: String::new(), complete: false, paras: Vec::new(), tx: tx.clone(),
         win: win.clone(), css: css.clone(), pane: pane.clone(), main_pane: pane.clone(), status,
@@ -486,7 +486,10 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
     let s2 = st.clone();
     retry.connect_clicked(move |_| {
         let mut s = s2.borrow_mut();
-        if !s.last.is_empty() {
+        if s.last.is_empty() {
+            // nothing selected since the start (or the block was removed / the journal switched)
+            s.set_status(Some("nothing to translate again: select text in another window"));
+        } else {
             let t = s.last.clone();
             s.start(t, true);
         }
@@ -548,7 +551,11 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
                             s.via = via;
                             s.remember(text, res);
                         }
-                        s.set_status(None);
+                        match s.retry_prev.take() {
+                            Some(p) if ok && p.trim() == s.raw.trim() =>
+                                s.set_status(Some("translated again: the same result")),
+                            _ => s.set_status(None),
+                        }
                         arm_idle(&mut s, &s2); // idle time counts from the last translation
                     }
                 }

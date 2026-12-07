@@ -14,7 +14,8 @@ window. Uses about 40 MB of memory.
   switch without translating again; the Markdown export follows the view.
 - **Journal** (a separate button, works with any view): on, every translated
   block stays as a card with its time; off, only the latest translation is
-  shown. The journal persists across restarts and exports to Markdown. The
+  shown. Each card has ⟳ (translate this block again with the current engine),
+  compare and ✕. The journal persists across restarts and exports to Markdown. The
   order button puts the newest block at the top or the bottom; the export keeps
   the order on the screen. Sentences translated before are taken from memory,
   repeated selections are not translated again.
