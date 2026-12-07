@@ -72,6 +72,8 @@ pub(crate) struct Config {
     pub(crate) journal: bool,
     /// bilingual mode with the focus on the original: it goes first and bright, the translation dimmed
     pub(crate) en_first: bool,
+    /// journal order: the newest block at the top (also the export order)
+    pub(crate) newest_first: bool,
     /// fallback engine: "auto" (claude <-> agy, claude backs up the rest), "none" or a name
     pub(crate) fallback_pref: String,
     /// model per engine; no entry means the default model
@@ -98,6 +100,7 @@ impl Config {
             bilingual: false,
             journal: false,
             en_first: false,
+            newest_first: false,
             fallback_pref: "auto".into(),
             models: HashMap::new(),
         };
@@ -114,6 +117,7 @@ impl Config {
         if let Some(v) = saved["bilingual"].as_bool() { c.bilingual = v; }
         if let Some(v) = saved["journal"].as_bool() { c.journal = v; }
         if let Some(v) = saved["en_first"].as_bool() { c.en_first = v; }
+        if let Some(v) = saved["newest_first"].as_bool() { c.newest_first = v; }
         if let Some(m) = saved["models"].as_object() {
             for (e, v) in m {
                 if let Some(v) = v.as_str().filter(|v| !v.is_empty()) {
@@ -132,6 +136,7 @@ impl Config {
             "lang": self.lang, "engine": self.engine, "fallback": self.fallback_pref,
             "models": self.models, "delay_ms": self.delay_ms, "font": self.font,
             "idle_min": self.idle_min, "bilingual": self.bilingual, "journal": self.journal, "en_first": self.en_first,
+            "newest_first": self.newest_first,
         });
         let tmp = path.with_extension("json.tmp");
         let ok = path.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
