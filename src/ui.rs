@@ -51,7 +51,9 @@ pub(crate) fn css_text(font: u32) -> String {
 .jcard {{ border-radius: 8px; padding: 4px 6px; background-color: alpha(currentColor, 0.05); }}
 .jcard.flash {{ background-color: alpha(@theme_selected_bg_color, 0.35); }}
 .jhead {{ font-size: 0.85em; }}
-.tr-dim {{ color: #8c8c8c; font-style: italic; }}")
+.tr-dim {{ color: #8c8c8c; font-style: italic; }}
+.pause:checked {{ background-color: #c01c28; color: #ffffff; }}
+.pause:checked:hover {{ background-color: #d6303c; }}")
 }
 
 /// Settings panel widgets.
@@ -288,6 +290,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
     let pause = gtk::ToggleButton::builder()
         .icon_name("media-playback-pause-symbolic")
         .tooltip_text("Pause: ignore selections").build();
+    pause.add_css_class("pause"); // red while on: selections are not translated
     let retry = gtk::Button::builder()
         .icon_name("view-refresh-symbolic").tooltip_text("Translate the last selection again (bypassing the cache and the sentence memory)").build();
     let (settings, w) = settings_panel(&cfg, &engines);
