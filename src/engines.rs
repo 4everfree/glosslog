@@ -19,7 +19,7 @@ pub(crate) enum Msg {
 
 pub(crate) type Slot = Arc<Mutex<Option<Child>>>;
 
-/// A Command whose process gets SIGKILL if tr-sel dies (even by kill -9):
+/// A Command whose process gets SIGKILL if glosslog dies (even by kill -9):
 /// no orphaned wl-paste/claude are left behind.
 pub(crate) fn command(prog: &str) -> Command {
     use std::os::unix::process::CommandExt;

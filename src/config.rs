@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Vladislav Korobeinikov
-//! Window settings: engines, models, language; stored in ~/.config/tr-sel/settings.json.
+//! Window settings: engines, models, language; stored in ~/.config/glosslog/settings.json.
 
 use crate::*;
 
@@ -84,10 +84,26 @@ pub(crate) struct Config {
     pub(crate) models: HashMap<String, String>,
 }
 
+/// The program used to be called tr-sel: its settings and journal directories are moved
+/// to the new name on the first start (only if the new ones do not exist yet).
+pub(crate) fn migrate_old_name() {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    for (var, default) in [("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/share")] {
+        let base = std::env::var_os(var).map(std::path::PathBuf::from).unwrap_or_else(|| home.join(default));
+        let (old, new) = (base.join("tr-sel"), base.join("glosslog"));
+        if old.is_dir() && !new.exists() {
+            match std::fs::rename(&old, &new) {
+                Ok(()) => eprintln!("glosslog: moved {} to {}", old.display(), new.display()),
+                Err(e) => eprintln!("glosslog: failed to move {}: {e}", old.display()),
+            }
+        }
+    }
+}
+
 pub(crate) fn settings_path() -> std::path::PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
-    base.join("tr-sel").join("settings.json")
+    base.join("glosslog").join("settings.json")
 }
 
 impl Config {
@@ -153,7 +169,7 @@ impl Config {
             && std::fs::write(&tmp, serde_json::to_string_pretty(&json).unwrap_or_default()).is_ok()
             && std::fs::rename(&tmp, &path).is_ok();
         if !ok {
-            eprintln!("tr-sel: failed to save settings to {}", path.display());
+            eprintln!("glosslog: failed to save settings to {}", path.display());
         }
     }
 

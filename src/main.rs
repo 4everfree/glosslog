@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Vladislav Korobeinikov
-//! tr-sel: a translator window for selected text (Wayland, GTK4).
+//! glosslog: a translator and translation journal for selected text (Wayland, GTK4).
 //!
 //! Select text in any window (PDF, browser) and its translation appears in the window on the right.
 //!
@@ -48,18 +48,18 @@ pub(crate) use state::*;
 pub(crate) use text::*;
 pub(crate) use ui::*;
 
-const USAGE: &str = "tr-sel              translator window; all settings via the ⚙ button
-tr-sel --once TEXT  translate to the terminal (TEXT \"-\" reads stdin) with the saved settings
+const USAGE: &str = "glosslog              translator window; all settings via the ⚙ button
+glosslog --once TEXT  translate to the terminal (TEXT \"-\" reads stdin) with the saved settings
 
 Options (for the window and --once):
   -e, --engine NAME  start with this engine; if the window is already open, switch it there
   -m, --model NAME   model for this engine (this run only)
 
-Settings are stored in ~/.config/tr-sel/settings.json.
+Settings are stored in ~/.config/glosslog/settings.json.
 Engines: claude, agy, gemini are cloud CLIs; ollama, basalt are local.";
 
 fn die(msg: &str) -> ! {
-    eprintln!("tr-sel: {msg}");
+    eprintln!("glosslog: {msg}");
     std::process::exit(2)
 }
 
@@ -71,7 +71,6 @@ fn main() -> glib::ExitCode {
         unsafe { std::env::set_var("GSK_RENDERER", "cairo") };
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut cfg = Config::load();
     let (mut engine, mut model, mut once) = (None::<String>, None::<String>, None::<String>);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -88,6 +87,9 @@ fn main() -> glib::ExitCode {
             _ => die(&format!("unknown argument: {a}\n\n{USAGE}")),
         }
     }
+    // after --help: only a real start moves the old tr-sel directories
+    migrate_old_name();
+    let mut cfg = Config::load();
     if let Some(e) = &engine {
         if !ENGINES.contains(&e.as_str()) {
             die(&format!("unknown engine {e}; engines: {}", ENGINES.join(", ")));
@@ -105,7 +107,7 @@ fn main() -> glib::ExitCode {
     }
     let watcher: Slot = Arc::default();
     let child: Slot = Arc::default();
-    let app = gtk::Application::builder().application_id("local.selection.translator").build();
+    let app = gtk::Application::builder().application_id("io.github._4everfree.Glosslog").build();
     let basalt_ours = Arc::new(AtomicBool::new(false));
     let (w, c, b) = (watcher.clone(), child.clone(), basalt_ours.clone());
     app.connect_activate(move |app| {
@@ -123,8 +125,8 @@ fn main() -> glib::ExitCode {
         }
     });
     // clean exit (stopping our basalt): Ctrl+Q or over D-Bus:
-    // gdbus call --session --dest local.selection.translator \
-    //   --object-path /local/selection/translator --method org.gtk.Actions.Activate quit [] {}
+    // gdbus call --session --dest io.github._4everfree.Glosslog \
+    //   --object-path /io/github/_4everfree/Glosslog --method org.gtk.Actions.Activate quit [] {}
     let quit = gtk::gio::SimpleAction::new("quit", None);
     let a2 = app.clone();
     quit.connect_activate(move |_, _| a2.quit());
@@ -248,7 +250,7 @@ mod tests {
 
     #[test]
     fn settings_roundtrip() {
-        let dir = std::env::temp_dir().join(format!("tr-sel-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("glosslog-test-{}", std::process::id()));
         // SAFETY: the only test that touches the environment
         unsafe { std::env::set_var("XDG_CONFIG_HOME", &dir) };
         let mut c = Config::load(); // no file: defaults
