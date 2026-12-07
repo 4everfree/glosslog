@@ -3,7 +3,7 @@
 //! Translation journal.
 //!
 //! Journal mode: every translated block stays as an interlinear card;
-//! the journal is stored in ~/.local/share/tr-sel/journal.json and exported to Markdown.
+//! the journal is stored in ~/.local/share/glosslog/journal.json and exported to Markdown.
 
 use crate::*;
 
@@ -44,7 +44,7 @@ pub(crate) fn journal_path() -> std::path::PathBuf {
     let base = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
             .join(".local").join("share"));
-    base.join("tr-sel").join("journal.json")
+    base.join("glosslog").join("journal.json")
 }
 
 pub(crate) fn now_label() -> String {
@@ -256,7 +256,7 @@ impl State {
             && std::fs::write(&tmp, serde_json::to_string(&items).unwrap_or_default()).is_ok()
             && std::fs::rename(&tmp, &path).is_ok();
         if !ok {
-            eprintln!("tr-sel: failed to save the journal to {}", path.display());
+            eprintln!("glosslog: failed to save the journal to {}", path.display());
         }
     }
 

@@ -8,7 +8,7 @@ use crate::*;
 /// the translator on the right.
 pub(crate) fn tile_windows() {
     const SCRIPT: &str = r#"
-const me = "local.selection.translator";
+const me = "io.github._4everfree.Glosslog";
 let doc = null, tr = null;
 const order = workspace.stackingOrder;
 for (let i = order.length - 1; i >= 0; i--) {
@@ -31,12 +31,12 @@ if (tr) {
     thread::spawn(|| {
         let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
-        let path = dir.join("tr-sel-tile.js");
+        let path = dir.join("glosslog-tile.js");
         if std::fs::write(&path, SCRIPT).is_err() {
             return;
         }
         let path = path.to_string_lossy().to_string();
-        let name = "tr-sel-tile";
+        let name = "glosslog-tile";
         sh("qdbus6", &["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", name]);
         if let Some(id) = sh("qdbus6", &["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", &path, name]) {
             let obj = format!("/Scripting/Script{}", id.trim());
@@ -265,7 +265,7 @@ pub(crate) fn connect_settings(st: &Rc<RefCell<State>>, w: &SettingsWidgets, _en
 
 pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: Slot, basalt_ours: Arc<AtomicBool>) {
     let win = gtk::ApplicationWindow::builder()
-        .application(app).title("Translation").default_width(560).default_height(760).build();
+        .application(app).title("Glosslog").default_width(560).default_height(760).build();
 
     // shared tag table: "en" (original in grey italic) is needed by the window and the cards
     let tags = gtk::TextTagTable::new();
@@ -365,7 +365,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
     st.borrow_mut().load_journal();
     st.borrow().scroll_to_newest();
 
-    // `tr-sel --engine NAME` started while the window is open: select it in the picker,
+    // `glosslog --engine NAME` started while the window is open: select it in the picker,
     // which switches the engine like a manual choice
     let engine_action = gtk::gio::SimpleAction::new("engine", Some(glib::VariantTy::STRING));
     let (p2, picker_engines) = (picker.clone(), engines.clone());
@@ -467,7 +467,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
         dialog.save(Some(&win), gtk::gio::Cancellable::NONE, move |res| {
             if let Some(path) = res.ok().and_then(|f| f.path()) {
                 if let Err(e) = std::fs::write(&path, md) {
-                    eprintln!("tr-sel: export to {}: {e}", path.display());
+                    eprintln!("glosslog: export to {}: {e}", path.display());
                 }
             }
         });

@@ -281,10 +281,10 @@ pub(crate) fn arm_idle(s: &mut State, st: &Rc<RefCell<State>>) {
     }));
 }
 
-/// Debug output to stderr: TR_SEL_DEBUG=1 tr-sel
+/// Debug output to stderr: GLOSSLOG_DEBUG=1 glosslog
 pub(crate) fn debug(msg: impl FnOnce() -> String) {
-    if std::env::var_os("TR_SEL_DEBUG").is_some() {
-        eprintln!("[tr-sel] {}", msg());
+    if std::env::var_os("GLOSSLOG_DEBUG").is_some() {
+        eprintln!("[glosslog] {}", msg());
     }
 }
 

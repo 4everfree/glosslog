@@ -1,7 +1,7 @@
-# tr-sel: translator for selected text
+# glosslog: a translator and translation journal for selected text
 
 A small GTK4 window for Wayland. Select text in any window (a book as a PDF in
-a browser or Okular, a web page) and its translation appears in the tr-sel
+a browser or Okular, a web page) and its translation appears in the glosslog
 window. Uses about 40 MB of memory.
 
 - **Engines:** cloud ones via their CLIs (`claude`, `agy`, `gemini`) and local
@@ -42,7 +42,7 @@ The easiest way to install Rust is [rustup](https://rustup.rs):
 
 ```sh
 cargo build --release
-install -Dm755 target/release/tr-sel ~/.local/bin/tr-sel
+install -Dm755 target/release/glosslog ~/.local/bin/glosslog
 ```
 
 The first build downloads and compiles the dependencies, which takes a few
@@ -75,10 +75,10 @@ Optional:
 ## Usage
 
 ```sh
-tr-sel                  # the window; all settings via the ⚙ button
-tr-sel --once "Text"    # translate to the terminal (or: echo Text | tr-sel --once -)
-tr-sel --engine ollama  # start with this engine (-e); if the window is open, switch it there
-tr-sel -e ollama -m qwen3.6:27b --once "Text"   # engine and model for one run
+glosslog                  # the window; all settings via the ⚙ button
+glosslog --once "Text"    # translate to the terminal (or: echo Text | glosslog --once -)
+glosslog --engine ollama  # start with this engine (-e); if the window is open, switch it there
+glosslog -e ollama -m qwen3.6:27b --once "Text"   # engine and model for one run
 ```
 
 Quit with Ctrl+Q. Selections inside the translator window itself are ignored
@@ -86,11 +86,11 @@ Quit with Ctrl+Q. Selections inside the translator window itself are ignored
 
 Files:
 
-- `~/.config/tr-sel/settings.json`: settings;
-- `~/.local/share/tr-sel/journal.json`: the journal;
-- `~/.local/share/tr-sel/compare/*.md`: engine comparisons.
+- `~/.config/glosslog/settings.json`: settings;
+- `~/.local/share/glosslog/journal.json`: the journal;
+- `~/.local/share/glosslog/compare/*.md`: engine comparisons.
 
-Environment variables: `TR_SEL_DEBUG=1` prints selection events to the
+Environment variables: `GLOSSLOG_DEBUG=1` prints selection events to the
 terminal; `GSK_RENDERER` defaults to `cairo` (less memory than GL).
 
 ## Code layout

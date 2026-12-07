@@ -1,5 +1,5 @@
 [package]
-name = "tr-sel"
+name = "glosslog"
 version = "0.1.0"
 edition = "2024"
 # gtk4 0.11 / glib 0.22 require Rust 1.92+
