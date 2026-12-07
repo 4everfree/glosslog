@@ -364,6 +364,18 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
     st.borrow_mut().load_journal();
     st.borrow().scroll_to_newest();
 
+    // `tr-sel --engine NAME` started while the window is open: select it in the picker,
+    // which switches the engine like a manual choice
+    let engine_action = gtk::gio::SimpleAction::new("engine", Some(glib::VariantTy::STRING));
+    let (p2, picker_engines) = (picker.clone(), engines.clone());
+    engine_action.connect_activate(move |_, v| {
+        let name = v.and_then(|v| v.get::<String>()).unwrap_or_default();
+        if let Some(i) = picker_engines.iter().position(|e| *e == name) {
+            p2.set_selected(i as u32);
+        }
+    });
+    app.add_action(&engine_action);
+
     let s2 = st.clone();
     pause.connect_toggled(move |b| {
         let mut s = s2.borrow_mut();
