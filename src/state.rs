@@ -19,6 +19,8 @@ pub(crate) struct State {
     pub(crate) down: Cooldown,
     /// the last translation was made by the fallback engine
     pub(crate) via: Option<String>,
+    /// a comparison of engines is running (one at a time)
+    pub(crate) comparing: bool,
     /// number of the current engine preparation; 0 means the engine is ready
     pub(crate) preparing: u64,
     pub(crate) prep_seq: u64,

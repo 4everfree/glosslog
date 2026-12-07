@@ -348,7 +348,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
     let (tx, rx) = async_channel::unbounded::<Msg>();
     let st = Rc::new(RefCell::new(State {
         cfg, cache: HashMap::new(), order: VecDeque::new(), timer: None, last: String::new(),
-        paused: false, seq: Arc::new(AtomicU64::new(0)), child, down: Cooldown::default(), via: None,
+        paused: false, seq: Arc::new(AtomicU64::new(0)), child, down: Cooldown::default(), via: None, comparing: false,
         preparing: 0, prep_seq: 0, prep_lock: Arc::default(), basalt_ours, note: None,
         idle_timer: None, unloaded: false, raw: String::new(), complete: false, paras: Vec::new(), tx: tx.clone(),
         win: win.clone(), css: css.clone(), buf: buf.clone(), main_buf: buf.clone(), status,

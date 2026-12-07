@@ -95,8 +95,14 @@ impl State {
         let del = gtk::Button::builder().icon_name("window-close-symbolic")
             .tooltip_text("Remove the block from the journal").focus_on_click(false).build();
         del.add_css_class("flat");
+        // Breeze has a "compare" icon; other themes fall back to two panes
+        let icon = gtk::gio::ThemedIcon::from_names(&["document-compareright-symbolic", "view-dual-symbolic"]);
+        let cmp = gtk::Button::builder().child(&gtk::Image::from_gicon(&icon)).focus_on_click(false)
+            .tooltip_text("Compare: translate this block with other engines and models").build();
+        cmp.add_css_class("flat");
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         top.append(&head);
+        top.append(&cmp);
         top.append(&del);
         let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
         card.add_css_class("jcard");
@@ -111,6 +117,12 @@ impl State {
         del.connect_clicked(move |_| {
             if let Some(st) = me.upgrade() {
                 st.borrow_mut().remove_entry(&c2);
+            }
+        });
+        let (me, c2) = (self.me.clone(), card.clone());
+        cmp.connect_clicked(move |b| {
+            if let Some(st) = me.upgrade() {
+                compare_popover(b, &st, &c2);
             }
         });
         let e = Entry { time, engine, lang, text, raw, saved, card, head, buf };

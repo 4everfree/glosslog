@@ -15,6 +15,12 @@ window. Uses about 40 MB of memory.
   block at the top or the bottom; the export keeps the order on the screen.
   Sentences translated before are taken from memory, repeated selections are
   not translated again.
+- **Engine comparison:** the compare button of a journal card translates the
+  block with the engines and models you tick (every installed Ollama model is
+  listed separately) and saves a Markdown file: a summary table with times,
+  each sentence with all its translations, then every translation in full.
+  Cloud engines run in parallel, local models one after another; the fallback
+  engine is off so every answer comes from the engine it is labelled with.
 - **Window tiling** (KDE Plasma): document on the left, translator on the right.
 
 ## Build requirements
@@ -75,7 +81,8 @@ Quit with Ctrl+Q. Selections inside the translator window itself are ignored
 Files:
 
 - `~/.config/tr-sel/settings.json`: settings;
-- `~/.local/share/tr-sel/journal.json`: the journal.
+- `~/.local/share/tr-sel/journal.json`: the journal;
+- `~/.local/share/tr-sel/compare/*.md`: engine comparisons.
 
 Environment variables: `TR_SEL_DEBUG=1` prints selection events to the
 terminal; `GSK_RENDERER` defaults to `cairo` (less memory than GL).
@@ -91,6 +98,7 @@ terminal; `GSK_RENDERER` defaults to `cairo` (less memory than GL).
 | `src/local.rs` | Ollama and basalt: starting, loading, unloading |
 | `src/state.rs` | window state, cache, idle timer |
 | `src/journal.rs` | the journal, sentence memory, Markdown export |
+| `src/compare.rs` | translating one block with several engines, the comparison file |
 | `src/ui.rs` | the window, buttons, settings panel, window tiling |
 
 ## License

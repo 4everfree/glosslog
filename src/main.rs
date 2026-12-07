@@ -15,8 +15,10 @@
 //! Modules: `config` settings; `text` cleaning and splitting text, the interlinear view;
 //! `engines` engines and selection watching; `local` ollama/basalt;
 //! `state` window state and starting translations; `journal` the journal and sentence
-//! memory; `ui` the window and the settings panel.
+//! memory; `compare` one block translated by several engines; `ui` the window and the
+//! settings panel.
 
+mod compare;
 mod config;
 mod engines;
 mod journal;
@@ -37,6 +39,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub(crate) use compare::*;
 pub(crate) use config::*;
 pub(crate) use engines::*;
 pub(crate) use journal::*;
@@ -183,6 +186,21 @@ mod tests {
         let en_first: String = compose(&split_paragraphs(text), raw, true, true, true).unwrap()
             .into_iter().map(|p| p.0).collect();
         assert_eq!(en_first, "One.\nUno.\n\nTwo.\nDos.\n\nThree.\nTres.");
+    }
+
+    #[test]
+    fn compare_export() {
+        let rows: Vec<Row> = vec![
+            ("claude (journal)".into(), Ok("1. Uno.\n2. Dos.".into()), None),
+            ("ollama (qwen)".into(), Ok("1. Una.\n2. Dos.".into()), Some(3.25)),
+            ("agy".into(), Err("rate limit".into()), Some(1.0)),
+        ];
+        let md = compare_markdown("One. Two.", "Spanish", "07.12 10:00", &rows);
+        assert!(md.contains("| ollama (qwen) | 3.2 s | ok |"));
+        assert!(md.contains("| agy | 1.0 s | error |"));
+        assert!(md.contains("### 1\n\n> One.\n\n- **claude (journal):** Uno.\n- **ollama (qwen):** Una.\n"));
+        assert!(md.contains("### agy\n\nError:\n\n```\nrate limit\n```"));
+        assert!(md.contains("### ollama (qwen)\n\nUna. Dos.\n"));
     }
 
     #[test]
