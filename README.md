@@ -1,8 +1,26 @@
 # glosslog: a translator and translation journal for selected text
 
-A small GTK4 window for Wayland. Select text in any window (a book as a PDF in
-a browser or Okular, a web page) and its translation appears in the glosslog
-window. Uses about 40 MB of memory.
+A small GTK4 window for Wayland. Select text in any window (documentation in a
+browser, a PDF in Okular, an article) and its translation appears in the
+glosslog window. Uses about 40 MB of memory.
+
+![glosslog in the Table view: the original on the left, the translation on the right](docs/screenshot.png)
+
+**Platform:** Linux with Wayland only (selection tracking uses `wl-clipboard`).
+Tested on CachyOS (Arch) with KDE Plasma 6; window tiling needs KDE, everything
+else should work on any Wayland desktop.
+
+## Why
+
+- **Reading without losing focus.** No copying, no switching to a translator
+  and back, no searching for where you stopped: the translation appears next
+  to the text, and your eyes stay on the document.
+- **Learning the language along the way.** Every sentence of the original
+  stands next to its translation, so reading documentation shows how the same
+  thought is expressed in both languages. Everything you translated stays in
+  the journal.
+
+## Features
 
 - **Engines:** cloud ones via their CLIs (`claude`, `agy`, `gemini`) and local
   ones (Ollama, basalt). Switched in the window; if the main engine hits a rate

@@ -594,4 +594,8 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
     pane.set_text("Select text in any window…");
     thread::spawn(move || watch(tx, watcher));
     win.present();
+    // GTK focuses the first focusable widget, a selectable table cell, and shows a text
+    // cursor in it; nothing needs the focus at start
+    let w2 = win.clone();
+    glib::idle_add_local_once(move || GtkWindowExt::set_focus(&w2, None::<&gtk::Widget>));
 }
