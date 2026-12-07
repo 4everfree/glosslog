@@ -75,6 +75,8 @@ Optional:
 ```sh
 tr-sel                  # the window; all settings via the ⚙ button
 tr-sel --once "Text"    # translate to the terminal (or: echo Text | tr-sel --once -)
+tr-sel --engine ollama  # start with this engine (-e); if the window is open, switch it there
+tr-sel -e ollama -m qwen3.6:27b --once "Text"   # engine and model for one run
 ```
 
 Quit with Ctrl+Q. Selections inside the translator window itself are ignored

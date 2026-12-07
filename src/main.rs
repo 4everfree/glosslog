@@ -51,6 +51,10 @@ pub(crate) use ui::*;
 const USAGE: &str = "tr-sel              translator window; all settings via the ⚙ button
 tr-sel --once TEXT  translate to the terminal (TEXT \"-\" reads stdin) with the saved settings
 
+Options (for the window and --once):
+  -e, --engine NAME  start with this engine; if the window is already open, switch it there
+  -m, --model NAME   model for this engine (this run only)
+
 Settings are stored in ~/.config/tr-sel/settings.json.
 Engines: claude, agy, gemini are cloud CLIs; ollama, basalt are local.";
 
@@ -67,15 +71,37 @@ fn main() -> glib::ExitCode {
         unsafe { std::env::set_var("GSK_RENDERER", "cairo") };
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let cfg = Config::load();
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        [] => {}
-        ["--once", text] => return run_once_cli(cfg, text.to_string()),
-        ["-h" | "--help"] => {
-            println!("{USAGE}");
-            return glib::ExitCode::SUCCESS;
+    let mut cfg = Config::load();
+    let (mut engine, mut model, mut once) = (None::<String>, None::<String>, None::<String>);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = |name: &str| it.next().cloned()
+            .unwrap_or_else(|| die(&format!("{name} needs a value\n\n{USAGE}")));
+        match a.as_str() {
+            "-e" | "--engine" => engine = Some(value(a)),
+            "-m" | "--model" => model = Some(value(a)),
+            "--once" => once = Some(value(a)),
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return glib::ExitCode::SUCCESS;
+            }
+            _ => die(&format!("unknown argument: {a}\n\n{USAGE}")),
         }
-        _ => die(&format!("unknown arguments: {}\n\n{USAGE}", args.join(" "))),
+    }
+    if let Some(e) = &engine {
+        if !ENGINES.contains(&e.as_str()) {
+            die(&format!("unknown engine {e}; engines: {}", ENGINES.join(", ")));
+        }
+        if !available(e) {
+            die(&format!("{e} is not installed (not found in PATH)"));
+        }
+        cfg.set_engine(e);
+    }
+    if let Some(m) = model {
+        cfg.model = Some(m);
+    }
+    if let Some(text) = once {
+        return run_once_cli(cfg, text);
     }
     let watcher: Slot = Arc::default();
     let child: Slot = Arc::default();
@@ -104,6 +130,12 @@ fn main() -> glib::ExitCode {
     quit.connect_activate(move |_, _| a2.quit());
     app.add_action(&quit);
     app.set_accels_for_action("app.quit", &["<Ctrl>q"]);
+    // the window is already open (this process is only a remote): switch its engine there
+    if let Some(e) = engine {
+        if app.register(gtk::gio::Cancellable::NONE).is_ok() && app.is_remote() {
+            app.activate_action("engine", Some(&e.to_variant()));
+        }
+    }
     // our arguments are parsed already, GTK does not get them
     app.run_with_args::<&str>(&[])
 }
