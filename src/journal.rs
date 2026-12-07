@@ -102,7 +102,11 @@ impl State {
         card.add_css_class("jcard");
         card.append(&top);
         card.append(&view);
-        self.list.append(&card);
+        if self.cfg.newest_first {
+            self.list.prepend(&card);
+        } else {
+            self.list.append(&card);
+        }
         let (me, c2) = (self.me.clone(), card.clone());
         del.connect_clicked(move |_| {
             if let Some(st) = me.upgrade() {
@@ -269,7 +273,11 @@ impl State {
 
     pub(crate) fn markdown(&self) -> String {
         let mut out = String::from("# Interlinear translation\n");
-        for e in self.entries.iter().filter(|e| e.saved) {
+        // the same order as on the screen
+        let saved = self.entries.iter().filter(|e| e.saved);
+        let ordered: Box<dyn Iterator<Item = &Entry>> =
+            if self.cfg.newest_first { Box::new(saved.rev()) } else { Box::new(saved) };
+        for e in ordered {
             out += &format!("\n## {} · {}\n\n{}\n", e.time, e.engine, entry_markdown(&e.text, &e.raw, self.cfg.bilingual, self.cfg.en_first));
         }
         out
@@ -285,13 +293,31 @@ impl State {
         glib::timeout_add_local_once(Duration::from_millis(1200), move || card.remove_css_class("flash"));
     }
 
-    pub(crate) fn at_bottom(&self) -> bool {
+    /// The list is scrolled to the newest block (the bottom, or the top with newest_first).
+    pub(crate) fn at_newest(&self) -> bool {
         let a = self.jscroll.vadjustment();
-        a.value() + a.page_size() >= a.upper() - 48.0
+        if self.cfg.newest_first {
+            a.value() <= 48.0
+        } else {
+            a.value() + a.page_size() >= a.upper() - 48.0
+        }
     }
 
-    pub(crate) fn scroll_to_end(&self) {
+    pub(crate) fn scroll_to_newest(&self) {
         let a = self.jscroll.vadjustment();
-        glib::idle_add_local_once(move || a.set_value(a.upper() - a.page_size()));
+        let top = self.cfg.newest_first;
+        glib::idle_add_local_once(move || a.set_value(if top { 0.0 } else { a.upper() - a.page_size() }));
+    }
+
+    /// Put the cards in the order of the newest_first setting.
+    pub(crate) fn reorder(&self) {
+        // each card moved to the front: chronological order ends up reversed
+        let cards: Vec<&gtk::Box> = self.entries.iter().map(|e| &e.card).collect();
+        let iter: Box<dyn Iterator<Item = &&gtk::Box>> =
+            if self.cfg.newest_first { Box::new(cards.iter()) } else { Box::new(cards.iter().rev()) };
+        for c in iter {
+            self.list.reorder_child_after(*c, None::<&gtk::Widget>);
+        }
+        self.scroll_to_newest();
     }
 }

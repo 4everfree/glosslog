@@ -151,7 +151,7 @@ impl State {
                                            text.clone(), String::new(), false);
                     self.cur = Some(self.entries[i].card.clone());
                     self.buf = self.entries[i].buf.clone();
-                    self.scroll_to_end();
+                    self.scroll_to_newest();
                 }
             }
         } else {

@@ -11,8 +11,10 @@ window. Uses about 40 MB of memory.
   sentence by sentence; the EN↑ button puts the original first and highlights
   it). Modes switch without translating again.
 - **Journal:** every translated block stays as a card; the journal persists
-  across restarts and exports to Markdown. Sentences translated before are
-  taken from memory, repeated selections are not translated again.
+  across restarts and exports to Markdown. The order button puts the newest
+  block at the top or the bottom; the export keeps the order on the screen.
+  Sentences translated before are taken from memory, repeated selections are
+  not translated again.
 - **Window tiling** (KDE Plasma): document on the left, translator on the right.
 
 ## Build requirements

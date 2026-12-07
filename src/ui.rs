@@ -327,10 +327,14 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
         .tooltip_text("Export the journal to Markdown").build();
     let clear = gtk::Button::builder().icon_name("edit-clear-all-symbolic")
         .tooltip_text("Clear the journal").build();
+    let order_icon = |newest: bool| if newest { "view-sort-descending-symbolic" } else { "view-sort-ascending-symbolic" };
+    let order = gtk::ToggleButton::builder().icon_name(order_icon(cfg.newest_first)).active(cfg.newest_first)
+        .tooltip_text("Newest block at the top (the export keeps this order)").build();
     let bar = gtk::ActionBar::new();
     bar.pack_start(&jcount);
     bar.pack_end(&clear);
     bar.pack_end(&export);
+    bar.pack_end(&order);
     let jpage = gtk::Box::new(gtk::Orientation::Vertical, 0);
     jpage.append(&jscroll);
     jpage.append(&bar);
@@ -353,7 +357,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
     }));
     st.borrow_mut().me = Rc::downgrade(&st);
     st.borrow_mut().load_journal();
-    st.borrow().scroll_to_end();
+    st.borrow().scroll_to_newest();
 
     let s2 = st.clone();
     pause.connect_toggled(move |b| {
@@ -422,9 +426,17 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
             s.drop_unsaved();
             s.buf = s.main_buf.clone();
         } else {
-            s.scroll_to_end();
+            s.scroll_to_newest();
         }
         s.last.clear(); // the current selection can be translated again in the new mode
+    });
+    let s2 = st.clone();
+    order.connect_toggled(move |b| {
+        let mut s = s2.borrow_mut();
+        s.cfg.newest_first = b.is_active();
+        s.cfg.save();
+        b.set_icon_name(order_icon(s.cfg.newest_first));
+        s.reorder();
     });
     tile.connect_clicked(|_| tile_windows());
     let s2 = st.clone();
@@ -471,7 +483,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
                 Msg::Delta(seq, piece) => {
                     let mut s = s2.borrow_mut();
                     if seq == s.seq.load(Ordering::SeqCst) {
-                        let follow = s.cfg.journal && s.at_bottom();
+                        let follow = s.cfg.journal && s.at_newest();
                         let raw = match &s.plan {
                             // finished memory lines + model lines received so far;
                             // trailing \n so the last finished line is not treated as unfinished
@@ -485,7 +497,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
                         };
                         s.show(&raw, false);
                         if follow {
-                            s.scroll_to_end(); // keep the growing card in view
+                            s.scroll_to_newest(); // keep the growing card in view
                         }
                     }
                 }
