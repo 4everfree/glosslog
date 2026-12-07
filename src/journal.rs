@@ -93,7 +93,7 @@ impl State {
         head.add_css_class("dim-label");
         head.add_css_class("jhead");
         let del = gtk::Button::builder().icon_name("window-close-symbolic")
-            .tooltip_text("Remove the block from the journal").build();
+            .tooltip_text("Remove the block from the journal").focus_on_click(false).build();
         del.add_css_class("flat");
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         top.append(&head);
@@ -147,8 +147,14 @@ impl State {
             self.buf = self.main_buf.clone();
             self.set_status(None);
         }
+        // keep the scroll position: removing a focused child makes GTK move the focus
+        // to the first card and scroll the list to the top
+        let adj = self.jscroll.vadjustment();
+        let pos = adj.value();
         let e = self.entries.remove(i);
         self.list.remove(&e.card);
+        adj.set_value(pos);
+        glib::idle_add_local_once(move || adj.set_value(pos));
         if e.text == self.last {
             self.last.clear(); // so the same selection can be translated again
         }
