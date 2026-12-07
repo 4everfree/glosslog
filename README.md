@@ -9,7 +9,9 @@ window. Uses about 40 MB of memory.
   limit, the translation automatically goes through the fallback engine.
 - **Display modes:** translation only, or interlinear (translation and original
   sentence by sentence; the EN↑ button puts the original first and highlights
-  it). Modes switch without translating again.
+  it), or a table (each sentence in a row: the original on the left, the
+  translation on the right; the export becomes a Markdown table too). Modes
+  switch without translating again.
 - **Journal:** every translated block stays as a card; the journal persists
   across restarts and exports to Markdown. The order button puts the newest
   block at the top or the bottom; the export keeps the order on the screen.

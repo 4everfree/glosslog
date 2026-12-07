@@ -50,7 +50,8 @@ pub(crate) fn css_text(font: u32) -> String {
     format!(".tr {{ font-size: {font}pt; }}
 .jcard {{ border-radius: 8px; padding: 4px 6px; background-color: alpha(currentColor, 0.05); }}
 .jcard.flash {{ background-color: alpha(@theme_selected_bg_color, 0.35); }}
-.jhead {{ font-size: 0.85em; }}")
+.jhead {{ font-size: 0.85em; }}
+.tr-dim {{ color: #8c8c8c; font-style: italic; }}")
 }
 
 /// Settings panel widgets.
@@ -268,11 +269,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
     let tags = gtk::TextTagTable::new();
     tags.add(&gtk::TextTag::builder().name("en").foreground("#8c8c8c")
         .style(gtk::pango::Style::Italic).build());
-    let buf = gtk::TextBuffer::new(Some(&tags));
-    let view = gtk::TextView::builder()
-        .buffer(&buf).editable(false).cursor_visible(false).wrap_mode(gtk::WrapMode::WordChar)
-        .left_margin(16).right_margin(16).top_margin(14).bottom_margin(14).build();
-    view.add_css_class("tr");
+    let pane = Pane::new(&tags, 16, 14, 14);
     let css = gtk::CssProvider::new();
     css.load_from_string(&css_text(cfg.font));
     gtk::style_context_add_provider_for_display(
@@ -306,6 +303,11 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
     let en_first = gtk::ToggleButton::builder()
         .label("EN↑").active(cfg.en_first).sensitive(cfg.bilingual)
         .tooltip_text("Focus on the original: it goes first and bright, the translation under it dimmed").build();
+    let table_icon = gtk::gio::ThemedIcon::from_names(&["table-symbolic", "view-grid-symbolic"]);
+    let table = gtk::ToggleButton::builder().child(&gtk::Image::from_gicon(&table_icon))
+        .active(cfg.table).sensitive(cfg.bilingual)
+        .tooltip_text("Table: the original on the left, the translation on the right").build();
+    hb.pack_end(&table);
     hb.pack_end(&en_first);
     hb.pack_end(&bilingual);
     let journal = gtk::ToggleButton::builder()
@@ -320,7 +322,8 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
     // journal page: card list + action bar
     let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8)
         .margin_top(8).margin_bottom(8).margin_start(8).margin_end(8).build();
-    let jscroll = gtk::ScrolledWindow::builder().child(&list).vexpand(true).build();
+    let jscroll = gtk::ScrolledWindow::builder().child(&list).vexpand(true)
+        .hscrollbar_policy(gtk::PolicyType::Never).build();
     let jcount = gtk::Label::new(None);
     jcount.add_css_class("dim-label");
     let export = gtk::Button::builder().icon_name("document-save-symbolic")
@@ -340,7 +343,9 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
     jpage.append(&bar);
 
     let stack = gtk::Stack::new();
-    stack.add_named(&gtk::ScrolledWindow::builder().child(&view).build(), Some("single"));
+    // no horizontal scrolling: the table columns wrap to the window width
+    stack.add_named(&gtk::ScrolledWindow::builder().child(&pane.root)
+        .hscrollbar_policy(gtk::PolicyType::Never).build(), Some("single"));
     stack.add_named(&jpage, Some("journal"));
     stack.set_visible_child_name(if cfg.journal { "journal" } else { "single" });
     win.set_child(Some(&stack));
@@ -351,7 +356,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
         paused: false, seq: Arc::new(AtomicU64::new(0)), child, down: Cooldown::default(), via: None, comparing: false,
         preparing: 0, prep_seq: 0, prep_lock: Arc::default(), basalt_ours, note: None,
         idle_timer: None, unloaded: false, raw: String::new(), complete: false, paras: Vec::new(), tx: tx.clone(),
-        win: win.clone(), css: css.clone(), buf: buf.clone(), main_buf: buf.clone(), status,
+        win: win.clone(), css: css.clone(), pane: pane.clone(), main_pane: pane.clone(), status,
         stack: stack.clone(), tags, entries: Vec::new(), cur: None, list, jscroll, jcount,
         me: std::rc::Weak::new(), mem: HashMap::new(), plan: None, ready_force: false, sub_raw: String::new(),
     }));
@@ -408,6 +413,15 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
         s.redraw_all();
     });
     bilingual.bind_property("active", &en_first, "sensitive").build();
+    bilingual.bind_property("active", &table, "sensitive").build();
+    let s2 = st.clone();
+    table.connect_toggled(move |b| {
+        // the same answer laid out differently: only redraw
+        let mut s = s2.borrow_mut();
+        s.cfg.table = b.is_active();
+        s.cfg.save();
+        s.redraw_all();
+    });
     let s2 = st.clone();
     en_first.connect_toggled(move |b| {
         // the same cached answer: only the order of lines changes
@@ -424,7 +438,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
         s.stack.set_visible_child_name(if s.cfg.journal { "journal" } else { "single" });
         if !s.cfg.journal {
             s.drop_unsaved();
-            s.buf = s.main_buf.clone();
+            s.pane = s.main_pane.clone();
         } else {
             s.scroll_to_newest();
         }
@@ -506,7 +520,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
                     if seq == s.seq.load(Ordering::SeqCst) {
                         s.raw.clear();
                         s.sub_raw.clear();
-                        s.buf.set_text(""); // remove partial output of the failed engine
+                        s.pane.set_text(""); // remove partial output of the failed engine
                         s.set_status(Some(&note));
                     }
                 }
@@ -564,7 +578,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
 
     st.borrow().set_status(None);
     st.borrow_mut().prepare_engine(); // in case the saved engine is basalt/ollama
-    buf.set_text("Select text in any window…");
+    pane.set_text("Select text in any window…");
     thread::spawn(move || watch(tx, watcher));
     win.present();
 }

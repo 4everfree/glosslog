@@ -31,12 +31,12 @@ pub(crate) struct Entry {
     pub(crate) saved: bool,
     pub(crate) card: gtk::Box,
     pub(crate) head: gtk::Label,
-    pub(crate) buf: gtk::TextBuffer,
+    pub(crate) pane: Pane,
 }
 
 impl Entry {
-    pub(crate) fn render(&self, bilingual: bool, en_first: bool) {
-        render(&self.buf, &split_paragraphs(&self.text), &self.raw, true, bilingual, en_first);
+    pub(crate) fn render(&self, cfg: &Config) {
+        self.pane.render(&split_paragraphs(&self.text), &self.raw, true, cfg.bilingual, cfg.en_first, cfg.table);
     }
 }
 
@@ -50,6 +50,22 @@ pub(crate) fn journal_path() -> std::path::PathBuf {
 pub(crate) fn now_label() -> String {
     glib::DateTime::now_local().ok().and_then(|d| d.format("%d.%m %H:%M").ok())
         .map(|s| s.to_string()).unwrap_or_default()
+}
+
+/// Markdown table: | original | translation |, the secondary language in italics.
+pub(crate) fn entry_markdown_table(text: &str, raw: &str, en_first: bool) -> String {
+    let Some(rows) = table_rows(&split_paragraphs(text), raw, true) else {
+        return raw.trim().to_string();
+    };
+    let cell = |s: &str, dim: bool| {
+        let s = s.trim().replace('|', "\\|");
+        if dim { format!("*{s}*") } else { s }
+    };
+    let mut out = String::from("| Original | Translation |\n|---|---|");
+    for (en, ru, _) in rows {
+        out += &format!("\n| {} | {} |", cell(&en, !en_first), cell(&ru, en_first));
+    }
+    out
 }
 
 /// Interlinear Markdown: the translation with the *original* under it; without bilingual,
@@ -77,27 +93,23 @@ impl State {
     /// Redraw everything: the current answer and finished journal cards.
     pub(crate) fn redraw_all(&self) {
         for e in self.entries.iter().filter(|e| e.saved) {
-            e.render(self.cfg.bilingual, self.cfg.en_first);
+            e.render(&self.cfg);
         }
         self.redraw();
     }
 
     /// New journal card (at the end of the list); returns its index.
     pub(crate) fn add_entry(&mut self, time: String, engine: String, lang: String, text: String, raw: String, saved: bool) -> usize {
-        let buf = gtk::TextBuffer::new(Some(&self.tags));
-        let view = gtk::TextView::builder()
-            .buffer(&buf).editable(false).cursor_visible(false).wrap_mode(gtk::WrapMode::WordChar)
-            .left_margin(8).right_margin(8).top_margin(2).bottom_margin(6).build();
-        view.add_css_class("tr");
+        let pane = Pane::new(&self.tags, 8, 2, 6);
         let head = gtk::Label::builder().label(format!("{time} · {engine}")).xalign(0.0).hexpand(true).build();
         head.add_css_class("dim-label");
         head.add_css_class("jhead");
         let del = gtk::Button::builder().icon_name("window-close-symbolic")
-            .tooltip_text("Remove the block from the journal").focus_on_click(false).build();
+            .tooltip_text("Remove the block from the journal").focusable(false).build();
         del.add_css_class("flat");
         // Breeze has a "compare" icon; other themes fall back to two panes
         let icon = gtk::gio::ThemedIcon::from_names(&["document-compareright-symbolic", "view-dual-symbolic"]);
-        let cmp = gtk::Button::builder().child(&gtk::Image::from_gicon(&icon)).focus_on_click(false)
+        let cmp = gtk::Button::builder().child(&gtk::Image::from_gicon(&icon)).focusable(false)
             .tooltip_text("Compare: translate this block with other engines and models").build();
         cmp.add_css_class("flat");
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -107,7 +119,7 @@ impl State {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
         card.add_css_class("jcard");
         card.append(&top);
-        card.append(&view);
+        card.append(&pane.root);
         if self.cfg.newest_first {
             self.list.prepend(&card);
         } else {
@@ -125,9 +137,9 @@ impl State {
                 compare_popover(b, &st, &c2);
             }
         });
-        let e = Entry { time, engine, lang, text, raw, saved, card, head, buf };
+        let e = Entry { time, engine, lang, text, raw, saved, card, head, pane };
         if saved {
-            e.render(self.cfg.bilingual, self.cfg.en_first);
+            e.render(&self.cfg);
         }
         self.entries.push(e);
         self.update_count();
@@ -160,7 +172,7 @@ impl State {
             self.seq.fetch_add(1, Ordering::SeqCst);
             reap(&self.child);
             self.cur = None;
-            self.buf = self.main_buf.clone();
+            self.pane = self.main_pane.clone();
             self.set_status(None);
         }
         // keep the scroll position: removing a focused child makes GTK move the focus
@@ -198,7 +210,7 @@ impl State {
             self.list.remove(&e.card);
         }
         self.cur = None;
-        self.buf = self.main_buf.clone();
+        self.pane = self.main_pane.clone();
         self.last.clear();
         self.cache.clear();
         self.order.clear();
@@ -273,14 +285,14 @@ impl State {
         let cur = self.cur.clone();
         if let Some(e) = self.entries.iter_mut().find(|e| Some(&e.card) == cur.as_ref() && !e.raw.is_empty()) {
             e.saved = true;
-            e.render(self.cfg.bilingual, self.cfg.en_first);
+            e.render(&self.cfg);
             self.cur = None;
             let msg = format!("⚠ failed: {}", err.lines().next().unwrap_or(""));
             self.status.set_text(&msg);
             self.status.set_tooltip_text(Some(err));
             return;
         }
-        self.buf.set_text(err);
+        self.pane.set_text(err);
     }
 
     pub(crate) fn markdown(&self) -> String {
@@ -290,7 +302,12 @@ impl State {
         let ordered: Box<dyn Iterator<Item = &Entry>> =
             if self.cfg.newest_first { Box::new(saved.rev()) } else { Box::new(saved) };
         for e in ordered {
-            out += &format!("\n## {} · {}\n\n{}\n", e.time, e.engine, entry_markdown(&e.text, &e.raw, self.cfg.bilingual, self.cfg.en_first));
+            let body = if self.cfg.bilingual && self.cfg.table {
+                entry_markdown_table(&e.text, &e.raw, self.cfg.en_first)
+            } else {
+                entry_markdown(&e.text, &e.raw, self.cfg.bilingual, self.cfg.en_first)
+            };
+            out += &format!("\n## {} · {}\n\n{body}\n", e.time, e.engine);
         }
         out
     }

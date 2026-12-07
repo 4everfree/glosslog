@@ -196,6 +196,89 @@ pub(crate) fn render(buf: &gtk::TextBuffer, paras: &[Vec<String>], raw: &str, co
     }
 }
 
+/// Rows of the table view: (original, translation, starts a new paragraph).
+/// Without `complete`, only the finished beginning. None means the model broke the format.
+pub(crate) fn table_rows(paras: &[Vec<String>], raw: &str, complete: bool) -> Option<Vec<(String, String, bool)>> {
+    let n: usize = paras.iter().map(Vec::len).sum();
+    let tr = parse_numbered(raw, n, complete);
+    if complete && tr.iter().all(Option::is_none) {
+        return None;
+    }
+    let shown = if complete { n } else { tr.iter().take_while(|t| t.is_some()).count() };
+    let mut rows = Vec::new();
+    for (j, en) in paras.iter().flat_map(|p| p.iter().enumerate()).take(shown) {
+        let i = rows.len();
+        rows.push((en.clone(), tr[i].clone().unwrap_or_else(|| "—".into()), j == 0 && i > 0));
+    }
+    Some(rows)
+}
+
+/// Where a translation is shown: a text view (translation only, interlinear) or a
+/// two-column table (original on the left, translation on the right).
+#[derive(Clone)]
+pub(crate) struct Pane {
+    pub(crate) buf: gtk::TextBuffer,
+    view: gtk::TextView,
+    grid: gtk::Grid,
+    pub(crate) root: gtk::Box,
+}
+
+impl Pane {
+    /// Margins: h on the sides, top and bottom.
+    pub(crate) fn new(tags: &gtk::TextTagTable, h: i32, top: i32, bottom: i32) -> Pane {
+        let buf = gtk::TextBuffer::new(Some(tags));
+        let view = gtk::TextView::builder()
+            .buffer(&buf).editable(false).cursor_visible(false).wrap_mode(gtk::WrapMode::WordChar)
+            .left_margin(h).right_margin(h).top_margin(top).bottom_margin(bottom).build();
+        view.add_css_class("tr");
+        let grid = gtk::Grid::builder().column_homogeneous(true).column_spacing(16).row_spacing(6)
+            .margin_start(h).margin_end(h).margin_top(top).margin_bottom(bottom).visible(false).build();
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.append(&view);
+        root.append(&grid);
+        Pane { buf, view, grid, root }
+    }
+
+    fn table_mode(&self, on: bool) {
+        self.view.set_visible(!on);
+        self.grid.set_visible(on);
+    }
+
+    /// Plain text (a hint, an error).
+    pub(crate) fn set_text(&self, text: &str) {
+        self.table_mode(false);
+        self.buf.set_text(text);
+    }
+
+    pub(crate) fn render(&self, paras: &[Vec<String>], raw: &str, complete: bool, bilingual: bool, en_first: bool, table: bool) {
+        let rows = (bilingual && table).then(|| table_rows(paras, raw, complete)).flatten();
+        let Some(rows) = rows else {
+            self.table_mode(false);
+            return render(&self.buf, paras, raw, complete, bilingual, en_first);
+        };
+        self.table_mode(true);
+        while let Some(c) = self.grid.first_child() {
+            self.grid.remove(&c);
+        }
+        for (r, (en, ru, para)) in rows.iter().enumerate() {
+            for (col, (text, is_en)) in [(en, true), (ru, false)].into_iter().enumerate() {
+                let l = gtk::Label::builder().label(text.as_str()).wrap(true)
+                    .wrap_mode(gtk::pango::WrapMode::WordChar).xalign(0.0).yalign(0.0)
+                    .hexpand(true).selectable(true).build();
+                l.add_css_class("tr");
+                // the secondary language is dimmed: the original, or the translation with en_first
+                if is_en != en_first {
+                    l.add_css_class("tr-dim");
+                }
+                if *para {
+                    l.set_margin_top(12); // a new paragraph
+                }
+                self.grid.attach(&l, col as i32, r as i32, 1, 1);
+            }
+        }
+    }
+}
+
 /// Key for comparing texts: case, quote and dash style, whitespace and the final
 /// period do not matter.
 pub(crate) fn norm(s: &str) -> String {

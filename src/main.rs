@@ -189,6 +189,17 @@ mod tests {
     }
 
     #[test]
+    fn table_view() {
+        let rows = table_rows(&split_paragraphs("One. Two.\n\nThree."), "1. Uno.\n2. Dos.\n3. Tres.", true).unwrap();
+        assert_eq!(rows, [("One.".into(), "Uno.".into(), false), ("Two.".into(), "Dos.".into(), false),
+                          ("Three.".into(), "Tres.".into(), true)]);
+        // streaming: only finished lines
+        assert_eq!(table_rows(&split_paragraphs("One. Two."), "1. Uno.\n2. Do", false).unwrap().len(), 1);
+        assert_eq!(entry_markdown_table("A | b. C.", "1. Uno.\n2. Dos.", false),
+                   "| Original | Translation |\n|---|---|\n| *A \\| b.* | Uno. |\n| *C.* | Dos. |");
+    }
+
+    #[test]
     fn compare_export() {
         let rows: Vec<Row> = vec![
             ("claude (journal)".into(), Ok("1. Uno.\n2. Dos.".into()), None),

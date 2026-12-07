@@ -42,8 +42,8 @@ pub(crate) struct State {
     pub(crate) win: gtk::ApplicationWindow,
     pub(crate) css: gtk::CssProvider,
     /// where the translation is written now: the single-mode view or a journal card
-    pub(crate) buf: gtk::TextBuffer,
-    pub(crate) main_buf: gtk::TextBuffer,
+    pub(crate) pane: Pane,
+    pub(crate) main_pane: Pane,
     pub(crate) status: gtk::Label,
     pub(crate) stack: gtk::Stack,
     pub(crate) tags: gtk::TextTagTable,
@@ -145,20 +145,20 @@ impl State {
                     // ⟳ or an engine switch: translate the same block again
                     self.entries[i].saved = false;
                     self.cur = Some(self.entries[i].card.clone());
-                    self.buf = self.entries[i].buf.clone();
+                    self.pane = self.entries[i].pane.clone();
                 }
                 None => {
                     self.drop_unsaved();
                     let i = self.add_entry(now_label(), self.cfg.engine.clone(), self.cfg.lang.clone(),
                                            text.clone(), String::new(), false);
                     self.cur = Some(self.entries[i].card.clone());
-                    self.buf = self.entries[i].buf.clone();
+                    self.pane = self.entries[i].pane.clone();
                     self.scroll_to_newest();
                 }
             }
         } else {
             self.cur = None;
-            self.buf = self.main_buf.clone();
+            self.pane = self.main_pane.clone();
         }
         if !force {
             if let Some(res) = self.cache.get(&text).cloned() {
@@ -193,7 +193,7 @@ impl State {
                 self.plan = Some(Plan { full_text: full, known });
             }
         }
-        self.buf.set_text("");
+        self.pane.set_text("");
         self.set_status(Some(&status));
         let (cfg, cur, slot, tx) = (self.cfg.clone(), self.seq.clone(), self.child.clone(), self.tx.clone());
         let down = self.down.clone();
@@ -210,7 +210,7 @@ impl State {
     /// Redraw the current answer (e.g. after switching RU / RU+EN).
     pub(crate) fn redraw(&self) {
         if !self.raw.is_empty() {
-            render(&self.buf, &self.paras, &self.raw, self.complete, self.cfg.bilingual, self.cfg.en_first);
+            self.pane.render(&self.paras, &self.raw, self.complete, self.cfg.bilingual, self.cfg.en_first, self.cfg.table);
         }
     }
 
