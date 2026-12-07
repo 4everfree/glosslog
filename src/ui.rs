@@ -297,19 +297,17 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
     hb.pack_end(&menu);
     hb.pack_end(&pause);
     hb.pack_end(&retry);
-    let bilingual = gtk::ToggleButton::builder()
-        .label("RU/EN").active(cfg.bilingual)
-        .tooltip_text("Bilingual mode: sentence by sentence, the translation with the original under it").build();
+    // view selector (stored as cfg.bilingual + cfg.table): (label, bilingual, table)
+    const VIEWS: [(&str, bool, bool); 3] = [("Text", false, false), ("Lines", true, false), ("Table", true, true)];
+    let views = gtk::DropDown::from_strings(&VIEWS.map(|v| v.0));
+    views.set_selected(VIEWS.iter().position(|v| v.1 == cfg.bilingual && v.2 == (cfg.bilingual && cfg.table)).unwrap_or(0) as u32);
+    views.set_tooltip_text(Some("View: Text is only the translation; Lines puts the original and the translation \
+                                 one under the other; Table puts the original on the left, the translation on the right"));
     let en_first = gtk::ToggleButton::builder()
         .label("EN↑").active(cfg.en_first).sensitive(cfg.bilingual)
-        .tooltip_text("Focus on the original: it goes first and bright, the translation under it dimmed").build();
-    let table_icon = gtk::gio::ThemedIcon::from_names(&["table-symbolic", "view-grid-symbolic"]);
-    let table = gtk::ToggleButton::builder().child(&gtk::Image::from_gicon(&table_icon))
-        .active(cfg.table).sensitive(cfg.bilingual)
-        .tooltip_text("Table: the original on the left, the translation on the right").build();
-    hb.pack_end(&table);
+        .tooltip_text("Focus on the original: bright (and first in Lines), the translation dimmed").build();
     hb.pack_end(&en_first);
-    hb.pack_end(&bilingual);
+    hb.pack_end(&views);
     let journal = gtk::ToggleButton::builder()
         .icon_name("view-list-symbolic").active(cfg.journal)
         .tooltip_text("Journal: every translated block stays in the window as an interlinear card").build();
@@ -416,22 +414,15 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
             s.start(t, true); // translate the current selection with the new engine right away
         }
     });
-    let s2 = st.clone();
-    bilingual.connect_toggled(move |b| {
-        // one answer serves both modes: only redraw, no new request
+    // one answer serves every view: switching only redraws, no new request
+    let (s2, en2) = (st.clone(), en_first.clone());
+    views.connect_selected_notify(move |dd| {
+        let Some(&(_, bilingual, table)) = VIEWS.get(dd.selected() as usize) else { return };
         let mut s = s2.borrow_mut();
-        s.cfg.bilingual = b.is_active();
+        s.cfg.bilingual = bilingual;
+        s.cfg.table = table;
         s.cfg.save();
-        s.redraw_all();
-    });
-    bilingual.bind_property("active", &en_first, "sensitive").build();
-    bilingual.bind_property("active", &table, "sensitive").build();
-    let s2 = st.clone();
-    table.connect_toggled(move |b| {
-        // the same answer laid out differently: only redraw
-        let mut s = s2.borrow_mut();
-        s.cfg.table = b.is_active();
-        s.cfg.save();
+        en2.set_sensitive(bilingual);
         s.redraw_all();
     });
     let s2 = st.clone();

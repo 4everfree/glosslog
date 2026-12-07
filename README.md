@@ -7,16 +7,17 @@ window. Uses about 40 MB of memory.
 - **Engines:** cloud ones via their CLIs (`claude`, `agy`, `gemini`) and local
   ones (Ollama, basalt). Switched in the window; if the main engine hits a rate
   limit, the translation automatically goes through the fallback engine.
-- **Display modes:** translation only, or interlinear (translation and original
-  sentence by sentence; the EN↑ button puts the original first and highlights
-  it), or a table (each sentence in a row: the original on the left, the
-  translation on the right; the export becomes a Markdown table too). Modes
-  switch without translating again.
-- **Journal:** every translated block stays as a card; the journal persists
-  across restarts and exports to Markdown. The order button puts the newest
-  block at the top or the bottom; the export keeps the order on the screen.
-  Sentences translated before are taken from memory, repeated selections are
-  not translated again.
+- **Views:** a selector with three views: `Text` (only the translation),
+  `Lines` (sentence by sentence, the original and the translation one under the
+  other) and `Table` (the original on the left, the translation on the right).
+  The EN↑ button highlights the original instead of the translation. Views
+  switch without translating again; the Markdown export follows the view.
+- **Journal** (a separate button, works with any view): on, every translated
+  block stays as a card with its time; off, only the latest translation is
+  shown. The journal persists across restarts and exports to Markdown. The
+  order button puts the newest block at the top or the bottom; the export keeps
+  the order on the screen. Sentences translated before are taken from memory,
+  repeated selections are not translated again.
 - **Engine comparison:** the compare button of a journal card translates the
   block with the engines and models you tick (every installed Ollama model is
   listed separately) and saves a Markdown file: a summary table with times,
