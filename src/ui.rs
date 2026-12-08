@@ -20,12 +20,12 @@ for (let i = order.length - 1; i >= 0; i--) {
 if (tr) {
     const a = workspace.clientArea(KWin.MaximizeArea, tr.output, workspace.currentDesktop);
     const lw = Math.round(a.width / 2);
-    if (doc) {
-        doc.setMaximize(false, false);
-        doc.frameGeometry = { x: a.x, y: a.y, width: lw, height: a.height };
-    }
+    if (doc) doc.setMaximize(false, false);
+    // the translator cannot be narrower than its minimum size: take the room from the document
+    const rw = Math.min(a.width, Math.max(a.width - lw, tr.minSize.width));
+    if (doc) doc.frameGeometry = { x: a.x, y: a.y, width: a.width - rw, height: a.height };
     tr.setMaximize(false, false);
-    tr.frameGeometry = { x: a.x + lw, y: a.y, width: a.width - lw, height: a.height };
+    tr.frameGeometry = { x: a.x + a.width - rw, y: a.y, width: rw, height: a.height };
 }
 "#;
     thread::spawn(|| {
@@ -284,7 +284,9 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
     picker.set_tooltip_text(Some("Translation engine"));
     picker.set_selected(engines.iter().position(|e| *e == cfg.engine).unwrap_or(0) as u32);
     hb.pack_start(&picker);
-    let status = gtk::Label::new(None);
+    // ellipsized: a long status (an error, a saved file path) must not widen the window
+    // past half the screen, or tiling pushes its right edge off the screen
+    let status = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).build();
     status.add_css_class("dim-label");
     hb.pack_start(&status);
     let pause = gtk::ToggleButton::builder()

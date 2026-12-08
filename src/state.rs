@@ -81,6 +81,7 @@ impl State {
             None => base,
         };
         self.status.set_text(&s);
+        self.status.set_tooltip_text(Some(&s)); // the label is ellipsized
     }
 
     /// Prepare the current engine in the background; translations wait for it.
