@@ -84,27 +84,29 @@ pub(crate) type Cooldown = Arc<Mutex<Option<Instant>>>;
 /// Thread: translation with automatic switching to the fallback engine.
 pub(crate) fn translate(cfg: Config, text: String, seq: u64, cur: Arc<AtomicU64>, slot: Slot,
              tx: async_channel::Sender<Msg>, down: Cooldown) {
-    let mut order: Vec<(String, Option<String>)> = vec![(cfg.engine.clone(), cfg.model.clone())];
+    let mut order: Vec<(String, Option<String>, Option<String>)> =
+        vec![(cfg.engine.clone(), cfg.model.clone(), cfg.effort.clone())];
     if let Some(fb) = &cfg.fallback {
         // the main engine failed recently: go straight to the fallback, main one as backup
         let cooling = down.lock().unwrap().is_some_and(|t| Instant::now() < t);
         let pos = if cooling { 0 } else { 1 };
-        order.insert(pos, (fb.clone(), None)); // the fallback uses its own default model
+        // the fallback uses its CLI defaults: a model-specific effort may not exist for its default model
+        order.insert(pos, (fb.clone(), None, None));
     }
     let mut errors = Vec::new();
-    for (i, (engine, model)) in order.iter().enumerate() {
+    for (i, (engine, model, effort)) in order.iter().enumerate() {
         if i > 0 {
             let note = format!("{} failed → {engine}…", order[i - 1].0);
             let _ = tx.send_blocking(Msg::Retry(seq, note));
         }
         let is_main = *engine == cfg.engine;
-        let mut outcome = run_once(&cfg, engine, model.as_deref(), &text, seq, &cur, &slot, &tx);
+        let mut outcome = run_once(&cfg, engine, model.as_deref(), effort.as_deref(), &text, seq, &cur, &slot, &tx);
         // Ollama on Blackwell occasionally crashes inside CUDA ("illegal memory access") and
         // restarts the model itself; one retry usually works, no fallback needed
         let crashed = |e: &str| e.contains("CUDA error") || e.contains("while running the model");
         if matches!(&outcome, Outcome::Err(e) if crashed(e)) && HTTP_ENGINES.iter().any(|h| h.0 == engine) {
             let _ = tx.send_blocking(Msg::Retry(seq, format!("{engine}: CUDA crash, retrying…")));
-            outcome = run_once(&cfg, engine, model.as_deref(), &text, seq, &cur, &slot, &tx);
+            outcome = run_once(&cfg, engine, model.as_deref(), effort.as_deref(), &text, seq, &cur, &slot, &tx);
         }
         match outcome {
             Outcome::Stale => return,
@@ -130,9 +132,9 @@ pub(crate) fn translate(cfg: Config, text: String, seq: u64, cur: Arc<AtomicU64>
 
 /// One run of a CLI translator.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn run_once(cfg: &Config, prog: &str, model: Option<&str>, text: &str, seq: u64,
+pub(crate) fn run_once(cfg: &Config, prog: &str, model: Option<&str>, effort: Option<&str>, text: &str, seq: u64,
             cur: &AtomicU64, slot: &Slot, tx: &async_channel::Sender<Msg>) -> Outcome {
-    let (exe, args, format) = cfg.command(prog, model, text);
+    let (exe, args, format) = cfg.command(prog, model, effort, text);
     let (stdout, stderr) = {
         let mut g = slot.lock().unwrap();
         if cur.load(Ordering::SeqCst) != seq {

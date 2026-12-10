@@ -14,6 +14,8 @@ use crate::*;
 pub(crate) struct Target {
     pub(crate) engine: String,
     pub(crate) model: Option<String>,
+    /// reasoning effort from the settings (claude, agy)
+    pub(crate) effort: Option<String>,
     /// shown in the list only (model size)
     pub(crate) note: String,
 }
@@ -28,9 +30,11 @@ impl Target {
     }
 
     pub(crate) fn label(&self) -> String {
-        match &self.model {
-            Some(m) => format!("{} ({m})", self.engine),
-            None => self.engine.clone(),
+        match (&self.model, &self.effort) {
+            (Some(m), Some(e)) => format!("{} ({m}, {e})", self.engine),
+            (Some(m), None) => format!("{} ({m})", self.engine),
+            (None, Some(e)) => format!("{} ({e})", self.engine),
+            (None, None) => self.engine.clone(),
         }
     }
 
@@ -46,12 +50,13 @@ pub(crate) fn targets(cfg: &Config) -> Vec<Target> {
     for e in ENGINES.into_iter().filter(|e| available(e)) {
         if e == "ollama" {
             for (m, gib) in ollama_models() {
-                v.push(Target { engine: e.into(), model: Some(m), note: format!("{gib:.0} GB") });
+                v.push(Target { engine: e.into(), model: Some(m), effort: None, note: format!("{gib:.0} GB") });
             }
         } else {
             let model = cfg.models.get(e).cloned()
                 .or_else(|| Some(default_model(e).to_string()).filter(|m| !m.is_empty()));
-            v.push(Target { engine: e.into(), model, note: String::new() });
+            let effort = cfg.efforts.get(e).cloned().filter(|_| has_effort(e));
+            v.push(Target { engine: e.into(), model, effort, note: String::new() });
         }
     }
     v
@@ -70,6 +75,7 @@ fn translate_with(cfg: &Config, t: &Target, text: &str) -> Result<String, String
     let mut cfg = cfg.clone();
     cfg.engine = t.engine.clone();
     cfg.model = t.model.clone();
+    cfg.effort = t.effort.clone();
     cfg.fallback = None;
     let (tx, rx) = async_channel::unbounded();
     translate(cfg, text.to_string(), 1, Arc::new(AtomicU64::new(1)), Slot::default(), tx, Cooldown::default());

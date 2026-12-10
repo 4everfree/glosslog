@@ -22,7 +22,7 @@ else should work on any Wayland desktop.
 
 ## Features
 
-- **Engines:** cloud ones via their CLIs (`claude`, `agy`, `gemini`) and local
+- **Engines:** cloud ones via their CLIs (`claude`, `agy`) and local
   ones (Ollama, basalt). Switched in the window; if the main engine hits a rate
   limit, the translation automatically goes through the fallback engine.
 - **Views:** a selector with three views: `Text` (only the translation),
@@ -80,8 +80,8 @@ At least one translation engine:
 
 | engine | what to install |
 |---|---|
-| `claude` | the [Claude Code](https://claude.com/claude-code) CLI, logged in |
-| `agy`, `gemini` | the corresponding CLI, logged in |
+| `claude` | the [Claude Code](https://claude.com/claude-code) CLI, logged in; the model (haiku, sonnet, opus, fable) and the effort level are picked in the window settings |
+| `agy` | the agy CLI, logged in; the model (from `agy models`) and the effort levels it offers are picked in the window settings |
 | `ollama` | [Ollama](https://ollama.com) on `127.0.0.1:11434` and any model (`ollama pull …`); the model is picked in the window settings |
 | `basalt` | a server on `127.0.0.1:33300` (OpenAI-compatible API) and a user systemd unit `basalt-inference.service` |
 
@@ -97,6 +97,7 @@ glosslog                  # the window; all settings via the ⚙ button
 glosslog --once "Text"    # translate to the terminal (or: echo Text | glosslog --once -)
 glosslog --engine ollama  # start with this engine (-e); if the window is open, switch it there
 glosslog -e ollama -m qwen3.6:27b --once "Text"   # engine and model for one run
+glosslog -e claude -m sonnet --effort low --once "Text"   # effort (claude, agy) for one run
 ```
 
 Quit with Ctrl+Q. Selections inside the translator window itself are ignored

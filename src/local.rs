@@ -24,6 +24,67 @@ pub(crate) fn ollama_models() -> Vec<(String, f64)> {
     v
 }
 
+/// An agy model: the id without the effort suffix, its display name and the effort
+/// levels it offers (agy takes them as `--model ID --effort LEVEL`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AgyModel {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) efforts: Vec<String>,
+}
+
+/// `agy models` output ("id<TAB>Name (Effort)" per line) grouped by model, in the order
+/// agy lists them; levels in the EFFORTS order.
+pub(crate) fn parse_agy_models(out: &str) -> Vec<AgyModel> {
+    let mut v: Vec<AgyModel> = Vec::new();
+    for line in out.lines() {
+        let Some((id, name)) = line.split_once('\t') else { continue };
+        let (id, name) = (id.trim(), name.trim());
+        let (base, effort) = match EFFORTS.iter().find(|e| id.ends_with(&format!("-{e}"))) {
+            Some(e) => (&id[..id.len() - e.len() - 1], Some(*e)),
+            None => (id, None),
+        };
+        // "Gemini 4 Neon (High)" -> "Gemini 4 Neon"
+        let name = match (effort, name.rsplit_once(" (")) {
+            (Some(_), Some((n, _))) => n,
+            _ => name,
+        };
+        let i = match v.iter().position(|m| m.id == base) {
+            Some(i) => i,
+            None => {
+                v.push(AgyModel { id: base.into(), name: name.into(), efforts: Vec::new() });
+                v.len() - 1
+            }
+        };
+        if let Some(e) = effort {
+            v[i].efforts.push(e.into());
+        }
+    }
+    for m in &mut v {
+        m.efforts.sort_by_key(|e| EFFORTS.iter().position(|x| x == e));
+    }
+    v
+}
+
+/// The last list read from `agy models` (it takes seconds: read in the background).
+static AGY_MODELS: Mutex<Vec<AgyModel>> = Mutex::new(Vec::new());
+
+pub(crate) fn agy_models() -> Vec<AgyModel> {
+    AGY_MODELS.lock().unwrap().clone()
+}
+
+/// Read `agy models` again; blocks, call it off the GTK thread. true if the list changed.
+pub(crate) fn refresh_agy_models() -> bool {
+    let Some(out) = sh("agy", &["models"]) else { return false };
+    let v = parse_agy_models(&out);
+    let mut cur = AGY_MODELS.lock().unwrap();
+    if v.is_empty() || *cur == v {
+        return false;
+    }
+    *cur = v;
+    true
+}
+
 /// stdout of a command if it succeeded.
 pub(crate) fn sh(prog: &str, args: &[&str]) -> Option<String> {
     let out = command(prog).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
