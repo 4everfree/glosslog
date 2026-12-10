@@ -7,7 +7,7 @@
 //! * `wl-paste --primary --watch` reports every new PRIMARY selection;
 //!   nothing is polled while idle;
 //! * debounce: while the selection is being dragged, only the settled one is translated;
-//! * the translator is an external CLI (claude/agy/gemini) started for one request
+//! * the translator is an external CLI (claude/agy) started for one request
 //!   or a local HTTP engine (ollama/basalt); answers are streamed;
 //! * a new selection kills an unfinished translation; finished translations are cached;
 //! * selections inside the translator window are ignored (the translation can be copied).
@@ -54,9 +54,11 @@ glosslog --once TEXT  translate to the terminal (TEXT \"-\" reads stdin) with th
 Options (for the window and --once):
   -e, --engine NAME  start with this engine; if the window is already open, switch it there
   -m, --model NAME   model for this engine (this run only)
+      --effort LEVEL reasoning effort for claude and agy: low, medium, high, xhigh, max
+                     (this run only)
 
 Settings are stored in ~/.config/glosslog/settings.json.
-Engines: claude, agy, gemini are cloud CLIs; ollama, basalt are local.";
+Engines: claude, agy are cloud CLIs; ollama, basalt are local.";
 
 fn die(msg: &str) -> ! {
     eprintln!("glosslog: {msg}");
@@ -72,6 +74,7 @@ fn main() -> glib::ExitCode {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (mut engine, mut model, mut once) = (None::<String>, None::<String>, None::<String>);
+    let mut effort = None::<String>;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().cloned()
@@ -79,6 +82,7 @@ fn main() -> glib::ExitCode {
         match a.as_str() {
             "-e" | "--engine" => engine = Some(value(a)),
             "-m" | "--model" => model = Some(value(a)),
+            "--effort" => effort = Some(value(a)),
             "--once" => once = Some(value(a)),
             "-h" | "--help" => {
                 println!("{USAGE}");
@@ -101,6 +105,12 @@ fn main() -> glib::ExitCode {
     }
     if let Some(m) = model {
         cfg.model = Some(m);
+    }
+    if let Some(e) = effort {
+        if !EFFORTS.contains(&e.as_str()) {
+            die(&format!("unknown effort {e}; levels: {}", EFFORTS.join(", ")));
+        }
+        cfg.effort = Some(e);
     }
     if let Some(text) = once {
         return run_once_cli(cfg, text);
@@ -193,6 +203,40 @@ fn run_once_cli(cfg: Config, text: String) -> glib::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agy_model_list() {
+        let out = "Fetching available models...\n\
+            gemini-4-neon-high\tGemini 4 Neon (High)\n\
+            gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n\
+            gemini-4-neon-low\tGemini 4 Neon (Low)\n\
+            gemini-pro-orchestrator\tOrchestrator (Carbon)\n\
+            claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)\n";
+        let v = parse_agy_models(out);
+        let ids: Vec<&str> = v.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["gemini-4-neon", "gemini-pro-orchestrator", "claude-sonnet-5-5"]);
+        assert_eq!(v[0].name, "Gemini 4 Neon");
+        assert_eq!(v[0].efforts, ["low", "high", "xhigh"]);
+        // no effort suffix: the name keeps its parentheses, no levels
+        assert_eq!(v[1].name, "Orchestrator (Carbon)");
+        assert!(v[1].efforts.is_empty());
+    }
+
+    #[test]
+    fn effort_argument() {
+        let c = Config::load();
+        let has = |engine: &str, effort: Option<&str>| {
+            let (_, args, _) = c.command(engine, Some("m"), effort, "Hi.");
+            args.windows(2).any(|w| w[0] == "--effort" && w[1] == "high")
+        };
+        assert!(has("claude", Some("high")));
+        assert!(has("agy", Some("high")));
+        assert!(!has("agy", None));
+        assert!(!has("ollama", Some("high"))); // local engines take no --effort
+        // -p stays last, right before the prompt
+        let (_, args, _) = c.command("agy", Some("m"), Some("low"), "Hi.");
+        assert_eq!(args[args.len() - 2], "-p");
+    }
 
     #[test]
     fn normalize() {

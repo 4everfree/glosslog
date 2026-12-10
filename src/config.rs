@@ -19,7 +19,7 @@ pub(crate) const LANGS: [&str; 12] = ["Russian", "English", "Spanish", "German",
 /// How long the main engine is skipped after an error (rate limit, etc.).
 pub(crate) const COOLDOWN: Duration = Duration::from_secs(600);
 
-pub(crate) const ENGINES: [&str; 5] = ["claude", "agy", "gemini", "ollama", "basalt"];
+pub(crate) const ENGINES: [&str; 4] = ["claude", "agy", "ollama", "basalt"];
 
 /// Local HTTP engines: (name, URL, default model). Ollama uses its native API:
 /// only it accepts keep_alive (unloading the model when idle).
@@ -32,6 +32,17 @@ pub(crate) const HTTP_ENGINES: [(&str, &str, &str); 2] = [
 /// (the server default) would take ~2 GB more VRAM.
 pub(crate) const OLLAMA_CTX: u64 = 8192;
 
+/// Model aliases of the claude CLI (it maps them to the latest models).
+pub(crate) const CLAUDE_MODELS: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
+
+/// Reasoning effort levels of the cloud CLIs (claude and agy take `--effort`).
+pub(crate) const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// Engines whose CLI takes `--effort`.
+pub(crate) fn has_effort(engine: &str) -> bool {
+    matches!(engine, "claude" | "agy")
+}
+
 /// Default model of an engine (hint in the settings; "" means the CLI decides).
 pub(crate) fn default_model(engine: &str) -> &'static str {
     match engine {
@@ -43,7 +54,7 @@ pub(crate) fn default_model(engine: &str) -> &'static str {
 /// How to parse the engine output.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Format {
-    /// plain text (agy, gemini)
+    /// plain text (agy)
     Text,
     /// stream-json claude CLI
     ClaudeJson,
@@ -60,6 +71,8 @@ pub(crate) struct Config {
     pub(crate) engine: String,
     /// model of the current engine (None means default); derived from `models`
     pub(crate) model: Option<String>,
+    /// reasoning effort of the current engine (None means the CLI default); derived from `efforts`
+    pub(crate) effort: Option<String>,
     /// fallback engine; derived from `fallback_pref`
     pub(crate) fallback: Option<String>,
     pub(crate) delay_ms: u64,
@@ -82,6 +95,8 @@ pub(crate) struct Config {
     pub(crate) fallback_pref: String,
     /// model per engine; no entry means the default model
     pub(crate) models: HashMap<String, String>,
+    /// reasoning effort per engine (claude, agy); no entry means the CLI default
+    pub(crate) efforts: HashMap<String, String>,
 }
 
 /// The program used to be called tr-sel: its settings and journal directories are moved
@@ -113,6 +128,7 @@ impl Config {
             lang: "Russian".into(),
             engine: "claude".into(),
             model: None,
+            effort: None,
             fallback: None,
             delay_ms: 700,
             font: 15,
@@ -125,6 +141,7 @@ impl Config {
             compare: Vec::new(),
             fallback_pref: "auto".into(),
             models: HashMap::new(),
+            efforts: HashMap::new(),
         };
         let saved: serde_json::Value = std::fs::read_to_string(settings_path()).ok()
             .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -151,6 +168,13 @@ impl Config {
                 }
             }
         }
+        if let Some(m) = saved["efforts"].as_object() {
+            for (e, v) in m {
+                if let Some(v) = v.as_str().filter(|v| EFFORTS.contains(v)) {
+                    c.efforts.insert(e.clone(), v.into());
+                }
+            }
+        }
         let engine = c.engine.clone();
         c.set_engine(&engine);
         c
@@ -160,7 +184,7 @@ impl Config {
         let path = settings_path();
         let json = serde_json::json!({
             "lang": self.lang, "engine": self.engine, "fallback": self.fallback_pref,
-            "models": self.models, "delay_ms": self.delay_ms, "font": self.font,
+            "models": self.models, "efforts": self.efforts, "delay_ms": self.delay_ms, "font": self.font,
             "idle_min": self.idle_min, "bilingual": self.bilingual, "journal": self.journal, "en_first": self.en_first,
             "newest_first": self.newest_first, "table": self.table, "compare": self.compare,
         });
@@ -177,6 +201,7 @@ impl Config {
     pub(crate) fn set_engine(&mut self, engine: &str) {
         self.engine = engine.into();
         self.model = self.models.get(engine).cloned();
+        self.effort = self.efforts.get(engine).cloned().filter(|_| has_effort(engine));
         let default_fb = if engine == "claude" { "agy" } else { "claude" };
         self.fallback = match self.fallback_pref.as_str() {
             "none" => None,
@@ -186,7 +211,7 @@ impl Config {
     }
 
     /// (program, arguments, output format) for `engine`
-    pub(crate) fn command(&self, engine: &str, model: Option<&str>, text: &str) -> (String, Vec<String>, Format) {
+    pub(crate) fn command(&self, engine: &str, model: Option<&str>, effort: Option<&str>, text: &str) -> (String, Vec<String>, Format) {
         // always numbered sentences: one answer serves both display modes
         // (translation only / translation + original) and is cached once
         let sentences = split_sentences(text);
@@ -230,6 +255,9 @@ impl Config {
         } else if let Some(m) = model {
             args.extend(["--model".into(), m.into()]);
         }
+        if let Some(e) = effort.filter(|_| has_effort(engine)) {
+            args.extend(["--effort".into(), e.into()]);
+        }
         // -p strictly last and right before the prompt: agy treats the argument
         // after -p as the prompt, even if it is --model
         args.extend(["-p".into(), prompt]);
@@ -243,7 +271,12 @@ impl Config {
 
     /// Header label (the main engine is visible in the picker).
     pub(crate) fn label(&self) -> String {
-        let model = self.model.as_ref().map(|m| format!("{m} ")).unwrap_or_default();
+        let model = match (&self.model, &self.effort) {
+            (Some(m), Some(e)) => format!("{m} · {e} "),
+            (Some(m), None) => format!("{m} "),
+            (None, Some(e)) => format!("{e} "),
+            (None, None) => String::new(),
+        };
         match &self.fallback {
             Some(f) => format!("{model}→ {} · fallback {f}", self.lang),
             None => format!("{model}→ {}", self.lang),

@@ -61,10 +61,15 @@ pub(crate) fn css_text(font: u32) -> String {
 pub(crate) struct SettingsWidgets {
     pub(crate) lang: gtk::DropDown,
     pub(crate) langs: Vec<String>,
-    /// model: a list of installed models for ollama, a text entry for the rest
+    /// model: a list for ollama (installed models), claude (aliases) and agy (`agy models`),
+    /// a text entry for the rest
     pub(crate) model: gtk::Entry,
     pub(crate) model_list: gtk::DropDown,
     pub(crate) model_names: Rc<RefCell<Vec<String>>>,
+    /// reasoning effort of claude and agy (hidden for the other engines)
+    pub(crate) effort_label: gtk::Label,
+    pub(crate) effort: gtk::DropDown,
+    pub(crate) effort_names: Rc<RefCell<Vec<String>>>,
     /// the list is rebuilt programmatically; do not mistake that for a user choice
     pub(crate) updating: Rc<std::cell::Cell<bool>>,
     pub(crate) fallback: gtk::DropDown,
@@ -106,9 +111,26 @@ pub(crate) fn settings_panel(cfg: &Config, engines: &[&str]) -> (gtk::Grid, Sett
     let model_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     model_box.append(&model);
     model_box.append(&model_list);
-    add("Model", "Model of the current engine (each engine has its own). For ollama, pick one of the \
-        installed models; for the rest, type a name, empty means default (applied on Enter or \
+    add("Model", "Model of the current engine (each engine has its own). For ollama, claude and agy, \
+        pick one from the list; for basalt, type a name, empty means default (applied on Enter or \
         when the settings close)", model_box.upcast_ref());
+
+    let effort = gtk::DropDown::from_strings(&[]);
+    let effort_tip = "Reasoning effort of the cloud model (claude, agy; each engine has its own). \
+        Default leaves it to the CLI; higher levels think longer before translating. For agy, \
+        the list shows the levels the chosen model offers";
+    let effort_label = gtk::Label::builder().label("Effort").xalign(0.0).tooltip_text(effort_tip).build();
+    effort.set_tooltip_text(Some(effort_tip));
+    grid.attach(&effort_label, 0, row, 1, 1);
+    grid.attach(&effort, 1, row, 1, 1);
+    row += 1;
+    let mut add = |label: &str, tip: &str, w: &gtk::Widget| {
+        let l = gtk::Label::builder().label(label).xalign(0.0).tooltip_text(tip).build();
+        w.set_tooltip_text(Some(tip));
+        grid.attach(&l, 0, row, 1, 1);
+        grid.attach(w, 1, row, 1, 1);
+        row += 1;
+    };
 
     let mut fallbacks: Vec<String> = vec!["auto".into(), "none".into()];
     fallbacks.extend(engines.iter().map(|e| e.to_string()));
@@ -137,31 +159,43 @@ pub(crate) fn settings_panel(cfg: &Config, engines: &[&str]) -> (gtk::Grid, Sett
     add("Font size", "Translation font size, pt", font.upcast_ref());
 
     let w = SettingsWidgets { lang, langs, model, model_list, model_names: Rc::default(),
+                              effort_label, effort, effort_names: Rc::default(),
                               updating: Rc::default(), fallback, fallbacks, idle, delay, font };
     w.refresh_model(cfg);
     (grid, w)
 }
 
 impl SettingsWidgets {
-    /// Show the model choice for the current engine: for ollama, the list of installed
-    /// models with sizes (re-read every time the settings open).
+    /// Show the model choice for the current engine: a list for ollama (installed models
+    /// with sizes, re-read every time the settings open), claude and agy; an entry otherwise.
     pub(crate) fn refresh_model(&self, cfg: &Config) {
-        let ollama = cfg.engine == "ollama";
-        self.model.set_visible(!ollama);
-        self.model_list.set_visible(ollama);
-        if !ollama {
-            self.model.set_text(cfg.model.as_deref().unwrap_or(""));
-            self.model.set_placeholder_text(Some(model_hint(&cfg.engine)));
-            return;
-        }
-        let mut names = vec![String::new()];
-        let mut items = vec![format!("default ({})", default_model("ollama"))];
-        for (name, gib) in ollama_models() {
-            items.push(format!("{name} — {gib:.1} GB"));
-            names.push(name);
-        }
+        let (mut names, mut items): (Vec<String>, Vec<String>) = match cfg.engine.as_str() {
+            "ollama" => ollama_models().into_iter().map(|(n, gib)| (n.clone(), format!("{n} — {gib:.1} GB"))).unzip(),
+            "claude" => CLAUDE_MODELS.iter().map(|m| (m.to_string(), m.to_string())).unzip(),
+            "agy" => agy_models().into_iter().map(|m| (m.id, m.name)).unzip(),
+            _ => {
+                self.model.set_visible(true);
+                self.model_list.set_visible(false);
+                self.model.set_text(cfg.model.as_deref().unwrap_or(""));
+                self.model.set_placeholder_text(Some(model_hint(&cfg.engine)));
+                self.refresh_effort(cfg);
+                return;
+            }
+        };
+        self.model.set_visible(false);
+        self.model_list.set_visible(true);
+        names.insert(0, String::new());
+        items.insert(0, match default_model(&cfg.engine) {
+            "" => "default".to_string(),
+            m => format!("default ({m})"),
+        });
         if let Some(m) = cfg.model.as_ref().filter(|m| !names.contains(m)) {
-            items.push(format!("{m} (not installed)"));
+            let note = match cfg.engine.as_str() {
+                "ollama" => "not installed",
+                "agy" if names.len() == 1 => "loading the list…",
+                _ => "custom",
+            };
+            items.push(format!("{m} ({note})"));
             names.push(m.clone());
         }
         let current = cfg.model.as_deref().unwrap_or("");
@@ -172,6 +206,46 @@ impl SettingsWidgets {
         self.model_list.set_selected(pos as u32);
         self.updating.set(false);
         *self.model_names.borrow_mut() = names;
+        self.refresh_effort(cfg);
+    }
+
+    /// Effort levels for the current engine and model; the row is hidden for engines without `--effort`.
+    pub(crate) fn refresh_effort(&self, cfg: &Config) {
+        let on = has_effort(&cfg.engine);
+        self.effort_label.set_visible(on);
+        self.effort.set_visible(on);
+        if !on {
+            return;
+        }
+        let mut names: Vec<String> = vec![String::new()];
+        names.extend(effort_levels(&cfg.engine, cfg.model.as_deref()));
+        let mut items: Vec<String> = names.iter()
+            .map(|n| if n.is_empty() { "default".to_string() } else { n.clone() }).collect();
+        if let Some(e) = cfg.effort.as_ref().filter(|e| !names.contains(e)) {
+            items.push(format!("{e} (not offered by this model)"));
+            names.push(e.clone());
+        }
+        let current = cfg.effort.as_deref().unwrap_or("");
+        let pos = names.iter().position(|n| n == current).unwrap_or(0);
+        self.updating.set(true);
+        let list: Vec<&str> = items.iter().map(String::as_str).collect();
+        self.effort.set_model(Some(&gtk::StringList::new(&list)));
+        self.effort.set_selected(pos as u32);
+        self.updating.set(false);
+        *self.effort_names.borrow_mut() = names;
+    }
+}
+
+/// Effort levels an engine offers with a model: claude takes all of them; an agy model
+/// offers only its own (none for a model without levels). Unknown model: all levels.
+pub(crate) fn effort_levels(engine: &str, model: Option<&str>) -> Vec<String> {
+    let all = || EFFORTS.iter().map(|e| e.to_string()).collect();
+    if engine != "agy" {
+        return all();
+    }
+    match model.and_then(|m| agy_models().into_iter().find(|a| a.id == m)) {
+        Some(m) => m.efforts,
+        None => all(),
     }
 }
 
@@ -187,12 +261,53 @@ pub(crate) fn apply_model(st: &Rc<RefCell<State>>, text: &str) {
     } else {
         s.cfg.models.insert(engine.clone(), text.to_string());
     }
+    // an agy model offers its own effort levels: drop one the new model does not have
+    let drop_effort = s.cfg.efforts.get(&engine)
+        .is_some_and(|e| !effort_levels(&engine, (!text.is_empty()).then_some(text)).contains(e));
+    if drop_effort {
+        s.cfg.efforts.remove(&engine);
+    }
     s.cfg.set_engine(&engine);
     s.cfg.save();
     *s.down.lock().unwrap() = None;
     s.via = None;
     s.prepare_engine(); // local model: load the new one
     s.retranslate();
+}
+
+/// Change the reasoning effort of the current engine ("" means the CLI default), translate again.
+pub(crate) fn apply_effort(st: &Rc<RefCell<State>>, level: &str) {
+    let mut s = st.borrow_mut();
+    if s.cfg.effort.as_deref().unwrap_or("") == level {
+        return;
+    }
+    let engine = s.cfg.engine.clone();
+    if level.is_empty() {
+        s.cfg.efforts.remove(&engine);
+    } else {
+        s.cfg.efforts.insert(engine.clone(), level.to_string());
+    }
+    s.cfg.set_engine(&engine);
+    s.cfg.save();
+    *s.down.lock().unwrap() = None;
+    s.via = None;
+    s.retranslate();
+}
+
+/// Read `agy models` in the background (it takes seconds) and refresh the settings when it changed.
+pub(crate) fn load_agy_models(st: &Rc<RefCell<State>>, w: &SettingsWidgets) {
+    if !available("agy") {
+        return;
+    }
+    let (st, w) = (st.clone(), w.clone());
+    glib::spawn_future_local(async move {
+        if gtk::gio::spawn_blocking(refresh_agy_models).await.unwrap_or(false) {
+            let cfg = st.borrow().cfg.clone();
+            if cfg.engine == "agy" {
+                w.refresh_model(&cfg);
+            }
+        }
+    });
 }
 
 /// Settings panel changes → window state + settings.json.
@@ -208,16 +323,31 @@ pub(crate) fn connect_settings(st: &Rc<RefCell<State>>, w: &SettingsWidgets, _en
 
     // model entry: on Enter and when the panel closes (do not poke the engine on every keystroke)
     let s2 = st.clone();
-    w.model.connect_activate(move |e| apply_model(&s2, e.text().trim()));
+    let w2 = w.clone();
+    w.model.connect_activate(move |e| {
+        apply_model(&s2, e.text().trim());
+        w2.refresh_effort(&s2.borrow().cfg);
+    });
     // ollama model list: applied right on selection
-    let (s2, names, updating) = (st.clone(), w.model_names.clone(), w.updating.clone());
+    let (s2, w2) = (st.clone(), w.clone());
     w.model_list.connect_selected_notify(move |dd| {
-        if updating.get() {
+        if w2.updating.get() {
             return;
         }
-        let name = names.borrow().get(dd.selected() as usize).cloned();
+        let name = w2.model_names.borrow().get(dd.selected() as usize).cloned();
         if let Some(name) = name {
             apply_model(&s2, &name);
+            w2.refresh_effort(&s2.borrow().cfg); // agy: the levels of the new model
+        }
+    });
+    let (s2, w2) = (st.clone(), w.clone());
+    w.effort.connect_selected_notify(move |dd| {
+        if w2.updating.get() {
+            return;
+        }
+        let level = w2.effort_names.borrow().get(dd.selected() as usize).cloned();
+        if let Some(level) = level {
+            apply_effort(&s2, &level);
         }
     });
     if let Some(pop) = w.model.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
@@ -225,7 +355,12 @@ pub(crate) fn connect_settings(st: &Rc<RefCell<State>>, w: &SettingsWidgets, _en
         pop.connect_closed(move |_| if WidgetExt::is_visible(&entry) { apply_model(&s2, entry.text().trim()) });
         // on open: a fresh model list (a new one may have been downloaded)
         let (s2, w2) = (st.clone(), w.clone());
-        pop.connect_show(move |_| w2.refresh_model(&s2.borrow().cfg));
+        pop.connect_show(move |_| {
+            w2.refresh_model(&s2.borrow().cfg);
+            if s2.borrow().cfg.engine == "agy" {
+                load_agy_models(&s2, &w2); // a new model may have appeared
+            }
+        });
     }
 
     let (s2, fallbacks) = (st.clone(), w.fallbacks.clone());
@@ -488,6 +623,7 @@ pub(crate) fn build(app: &gtk::Application, cfg: Config, watcher: Slot, child: S
         });
     });
     connect_settings(&st, &w, &engines);
+    load_agy_models(&st, &w); // the list is ready by the time agy is picked
     let s2 = st.clone();
     retry.connect_clicked(move |_| {
         let mut s = s2.borrow_mut();
