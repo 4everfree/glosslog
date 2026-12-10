@@ -270,13 +270,35 @@ impl Pane {
                 if is_en != en_first {
                     l.add_css_class("tr-dim");
                 }
+                let cell = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+                cell.add_css_class("cell");
+                cell.append(&l);
+                cell.append(&copy_button(text));
                 if *para {
-                    l.set_margin_top(12); // a new paragraph
+                    cell.set_margin_top(12); // a new paragraph
                 }
-                self.grid.attach(&l, col as i32, r as i32, 1, 1);
+                self.grid.attach(&cell, col as i32, r as i32, 1, 1);
             }
         }
     }
+}
+
+/// A table cell button that copies its sentence to the clipboard (Ctrl+V; not the
+/// primary selection, which the translator watches). Shown while the cell is hovered;
+/// the icon turns into a check mark for a moment after copying.
+fn copy_button(text: &str) -> gtk::Button {
+    let b = gtk::Button::builder().icon_name("edit-copy-symbolic").tooltip_text("Copy this sentence")
+        .valign(gtk::Align::Start).focus_on_click(false).build();
+    b.add_css_class("flat");
+    b.add_css_class("copy");
+    let text = text.to_string();
+    b.connect_clicked(move |b| {
+        b.clipboard().set_text(&text);
+        b.set_icon_name("object-select-symbolic");
+        let b = b.clone();
+        glib::timeout_add_local_once(Duration::from_millis(1200), move || b.set_icon_name("edit-copy-symbolic"));
+    });
+    b
 }
 
 /// Key for comparing texts: case, quote and dash style, whitespace and the final
