@@ -52,6 +52,8 @@ pub(crate) fn css_text(font: u32) -> String {
 .jcard.flash {{ background-color: alpha(@theme_selected_bg_color, 0.35); }}
 .jhead {{ font-size: 0.85em; }}
 .tr-dim {{ color: #8c8c8c; font-style: italic; }}
+.cell .copy {{ opacity: 0; min-width: 24px; min-height: 24px; padding: 2px; }}
+.cell:hover .copy, .cell .copy:focus-visible {{ opacity: 1; }}
 .pause:checked {{ background-color: #c01c28; color: #ffffff; }}
 .pause:checked:hover {{ background-color: #d6303c; }}")
 }
